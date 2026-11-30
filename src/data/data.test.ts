@@ -3,6 +3,7 @@ import { generarDemo } from './demo';
 import { RespaldoInvalido, validarRespaldo } from './respaldo';
 import { combinarTasas } from './tasas';
 import { saldoDeuda } from '../core/plan';
+import { saldoHasta } from '../core/cuentas';
 
 describe('combinarTasas', () => {
   const publicadas = {
@@ -53,5 +54,24 @@ describe('validarRespaldo', () => {
     const { historial: _h, ...datos } = generarDemo(new Date(2026, 4, 2));
     const malo = { ...datos, movimientos: [{ ...datos.movimientos[0], montoCents: -5 }] };
     expect(() => validarRespaldo({ version: 3, exportado: '', datos: malo })).toThrow(/movimientos/);
+  });
+});
+
+describe('demo data in December 2026', () => {
+  const d = generarDemo(new Date(2026, 11, 18));
+  const dic = d.movimientos.filter((m) => m.fecha >= '2026-12-01');
+  it('says who each December expense is for and leaves out the house transfer', () => {
+    expect(dic.length).toBeGreaterThan(10);
+    expect(dic.every((m) => m.tipo !== 'gasto' || m.para !== null)).toBe(true);
+    expect(dic.some((m) => m.para === 'dos')).toBe(true);
+    expect(d.aportes.some((a) => a.mes === '2026-12' && a.clave === 'ajuste-casa')).toBe(false);
+  });
+  it('makes a balance between the two', () =>
+    expect(saldoHasta(d.planes, d.categorias, d.movimientos, '2026-12').total).not.toBe(0));
+  it('older backups without "para" or "anotadoPor" still load', () => {
+    const { historial: _h, ...datos } = generarDemo(new Date(2026, 4, 2));
+    const viejos = datos.movimientos.map(({ para: _p, anotadoPor: _a, ...m }) => m);
+    const r = validarRespaldo({ version: 3, exportado: '', datos: { ...datos, movimientos: viejos } });
+    expect(r.datos.movimientos.every((m) => m.anotadoPor === m.persona && m.para === null)).toBe(true);
   });
 });

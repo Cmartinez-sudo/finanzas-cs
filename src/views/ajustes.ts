@@ -5,6 +5,7 @@
 import { mesActual, mesLargo } from '../core/fechas';
 import { centsToInput, fmtUSD, parseDecimal, parseMonto } from '../core/money';
 import {
+  INICIO_CUENTAS,
   PERSONAS,
   type Categoria,
   type Deuda,
@@ -16,6 +17,7 @@ import {
   type TipoMeta,
 } from '../core/model';
 import { categoriasCompartidas, partesCasa } from '../core/plan';
+import { rentaId } from '../core/cuentas';
 import { catsGrupo, catsPersona, deudasActivas, metasActivas, plan as planDe } from '../app/selectores';
 import { get, getRepo, recargar, recordar, set } from '../app/store';
 import { DemoRepo } from '../data/demo';
@@ -87,7 +89,7 @@ function raiz(d: Datos): Html {
         <h2 class="section-title">Plan</h2>
         <div class="list">
           ${celda('plan', 'dolar', 'casa', PAGINAS.plan as string, p ? fmtUSD(p.ingresos.carlos + p.ingresos.sofia, 'whole') : '')}
-          ${celda('reparto', 'casa', 'casa', PAGINAS.reparto as string, reparto)}
+          ${mesActual() < INICIO_CUENTAS ? celda('reparto', 'casa', 'casa', PAGINAS.reparto as string, reparto) : ''}
           ${celda('notas', 'notas', 'otra', PAGINAS.notas as string)}
         </div>
         <p class="section-foot">
@@ -209,8 +211,27 @@ function paginaPlan(d: Datos): Html {
           ${PERSONAS.map((q) => html`<label class="cell"><span class="grow">${NOMBRE[q]}</span>${inMoney(`ing:${q}`, p?.ingresos[q], `Ingreso de ${NOMBRE[q]}`)}</label>`)}
         </div>
       </section>
+      ${
+        catsGrupo(d, 'casa').length
+          ? html`<section>
+              <h2 class="section-title">Renta</h2>
+              <div class="list">
+                <label class="cell"
+                  ><span class="grow">La renta es</span>
+                  <select data-k="renta" aria-label="Categoría de la renta">
+                    ${catsGrupo(d, 'casa').map((c) => html`<option value="${c.id}" ${c.id === rentaId(p, d.categorias) ? 'selected' : ''}>${c.nombre}</option>`)}
+                  </select></label
+                >
+              </div>
+              <p class="section-foot">
+                La paga Carlos. Su presupuesto es lo que Sofía cubre primero en los gastos de la casa.
+              </p>
+            </section>`
+          : ''
+      }
       ${grupoCats('Casa (compartido)', catsGrupo(d, 'casa'))}
       ${grupoCats('Imprevistos (compartido)', catsGrupo(d, 'imprevisto'))}
+      ${grupoCats('Los dos (mitad y mitad)', catsGrupo(d, 'dos'))}
       ${grupoCats('Fijos + libre de Carlos', catsPersona(d, 'carlos'))}
       ${grupoCats('Fijos + libre de Sofía', catsPersona(d, 'sofia'))} ${aportesDe('carlos')}
       ${aportesDe('sofia')}
@@ -273,6 +294,7 @@ function paginaReparto(d: Datos): Html {
 const GRUPOS: Array<[GrupoGasto, Persona | null, string]> = [
   ['casa', null, 'Casa'],
   ['imprevisto', null, 'Imprevistos'],
+  ['dos', null, 'Los dos'],
   ['personal', 'carlos', 'Carlos'],
   ['personal', 'sofia', 'Sofía'],
 ];
@@ -531,6 +553,8 @@ async function guardarPagina(silencioso = false): Promise<boolean> {
     const p = basePlan(d);
     p.vigenteDesde = mesActual();
     for (const q of PERSONAS) p.ingresos[q] = cents(main, `ing:${q}`);
+    const renta = val(main, 'renta');
+    if (renta) p.rentaId = renta;
     main.querySelectorAll<HTMLInputElement>('[data-k^="pres:"]').forEach((i) => {
       p.presupuesto[(i.dataset.k as string).slice(5)] = Math.max(0, parseMonto(i.value) ?? 0);
     });

@@ -7,6 +7,7 @@
 import { splitProportional, sumCents, type Cents } from './money';
 import {
   AJUSTE_CASA,
+  INICIO_CUENTAS,
   PERSONAS,
   mesDe,
   otra,
@@ -132,8 +133,9 @@ export function checklistDe(
     montoCents: v,
     hecho: marcado(k),
   }));
+  // From INICIO_CUENTAS on, "Cuentas entre los dos" replaces the house transfer.
   const aj = ajusteCasa(plan, cats);
-  if (aj.de === p && aj.montoCents > 0)
+  if (mes < INICIO_CUENTAS && aj.de === p && aj.montoCents > 0)
     items.push({
       persona: p,
       clave: AJUSTE_CASA,

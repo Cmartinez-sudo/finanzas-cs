@@ -63,7 +63,7 @@ async function arrancar() {
   if (!cfg?.url || !cfg.anonKey || forzarDemo) {
     const repo = new DemoRepo();
     setRepo(repo);
-    set({ persona: repo.persona ?? 'carlos', verPersona: repo.persona ?? 'carlos' });
+    set({ persona: repo.persona ?? 'carlos' });
     pintar();
     await recargar();
     repo.suscribir(() => void recargar());
@@ -93,7 +93,7 @@ async function arrancar() {
       pintar();
       return;
     }
-    set({ persona, verPersona: persona, mes: mesActual(), error: null });
+    set({ persona, mes: mesActual(), error: null });
     pintar();
     await recargar();
     quitar = repo.suscribir(() => void recargar());

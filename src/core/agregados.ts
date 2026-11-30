@@ -18,6 +18,7 @@ import {
   type Plan,
 } from './model';
 import { partesCasa, planDelMes, saldoDeuda, saldoMeta, totalCompartido } from './plan';
+import { paraDe } from './cuentas';
 
 export type Vista = 'juntos' | Persona;
 
@@ -39,17 +40,18 @@ export function fraccionCompartida(b: Base, mes: string, p: Persona): number {
   return total > 0 ? partesCasa(plan, b.categorias)[p] / total : 0.5;
 }
 
-function indiceCategorias(b: Base) {
+function indiceCategorias(b: Base): Map<string, Categoria> {
   return new Map(b.categorias.map((c) => [c.id, c]));
 }
 
 /** Real spending of a movement as seen from a view (whole, a share, or nothing). */
-function pesoGasto(b: Base, cats: Map<string, Categoria>, m: Movimiento, vista: Vista): number {
+function pesoGasto(b: Base, m: Movimiento, vista: Vista): number {
   if (m.tipo !== 'gasto') return 0;
   if (vista === 'juntos') return 1;
-  const c = m.categoriaId ? cats.get(m.categoriaId) : undefined;
-  if (!c || c.grupo === 'personal') return (c?.persona ?? m.persona) === vista ? 1 : 0;
-  return fraccionCompartida(b, mesDe(m.fecha), vista);
+  const para = paraDe(m, b.categorias);
+  if (para === 'dos') return 0.5;
+  if (para === 'casa') return fraccionCompartida(b, mesDe(m.fecha), vista);
+  return para === vista ? 1 : 0;
 }
 
 /** Money put into goals and debts in a month (ticked checklist + extras + debt payments). */
@@ -88,10 +90,9 @@ export function ingresosVsGastos(
   vista: Vista,
   mesHoy: string,
 ): PuntoMes[] {
-  const cats = indiceCategorias(b);
   const gastos = new Map<string, number>();
   for (const m of b.movimientos) {
-    const w = pesoGasto(b, cats, m, vista);
+    const w = pesoGasto(b, m, vista);
     if (w) gastos.set(mesDe(m.fecha), (gastos.get(mesDe(m.fecha)) ?? 0) + m.realCents * w);
   }
   return rangoMeses(desde, hasta)
@@ -137,20 +138,26 @@ export function gastosPorCategoria(
     const mes = mesDe(m.fecha);
     if (m.tipo !== 'gasto' || mes < desde || mes > hasta) continue;
     const c = m.categoriaId ? cats.get(m.categoriaId) : undefined;
-    const w = pesoGasto(b, cats, m, vista);
-    if (!w || !c) continue;
+    const w = pesoGasto(b, m, vista);
+    if (!w) continue;
     const v = m.realCents * w;
-    if (vista === 'juntos') {
-      if (c.grupo === 'personal')
-        sumar(
-          `p-${c.persona}`,
-          `Fijos + libre de ${c.persona === 'carlos' ? 'Carlos' : 'Sofía'}`,
-          c.persona as string,
-          v,
-        );
-      else sumar(c.grupo, c.grupo === 'casa' ? 'Casa' : 'Imprevistos', c.grupo, v);
-    } else if (c.grupo === 'personal') sumar(c.id, c.nombre, vista, v);
-    else sumar(c.grupo, c.grupo === 'casa' ? 'Casa (tu parte)' : 'Imprevistos (tu parte)', c.grupo, v);
+    const para = paraDe(m, b.categorias);
+    // Group of the expense: its category's, or from "para" when it has none.
+    const grupo = c?.grupo ?? (para === 'casa' ? 'casa' : para === 'dos' ? 'dos' : 'personal');
+    const tu = vista === 'juntos' ? '' : ' (tu parte)';
+    if (grupo === 'personal') {
+      const p = c?.persona ?? (para as Persona);
+      if (vista === 'juntos')
+        sumar(`p-${p}`, `Fijos + libre de ${p === 'carlos' ? 'Carlos' : 'Sofía'}`, p, v);
+      else if (c) sumar(c.id, c.nombre, vista, v);
+      else sumar(`sin-${p}`, 'Sin categoría', vista, v);
+    } else
+      sumar(
+        grupo,
+        `${grupo === 'casa' ? 'Casa' : grupo === 'dos' ? 'Los dos' : 'Imprevistos'}${tu}`,
+        grupo,
+        v,
+      );
   }
   const ingreso = sumCents(
     rangoMeses(desde, hasta).map((mes) => {

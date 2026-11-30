@@ -6,8 +6,8 @@ export type Persona = 'carlos' | 'sofia';
 export const PERSONAS: readonly Persona[] = ['carlos', 'sofia'];
 export const otra = (p: Persona): Persona => (p === 'carlos' ? 'sofia' : 'carlos');
 
-/** casa and imprevisto are shared; personal belongs to one person. */
-export type GrupoGasto = 'casa' | 'imprevisto' | 'personal';
+/** casa and imprevisto are the house; dos is shared outside the house (50/50); personal belongs to one person. */
+export type GrupoGasto = 'casa' | 'imprevisto' | 'dos' | 'personal';
 
 export interface Categoria {
   id: string;
@@ -59,6 +59,8 @@ export interface Plan {
   /** Who pays each shared category out of their own account; missing ids are paid by pagaResto. */
   pagosCompartidos: Record<string, Persona>;
   pagaResto: Persona;
+  /** House category that is the rent (Carlos pays it). Missing: the house category named "Renta". */
+  rentaId?: string | null;
 }
 
 export interface Etapa {
@@ -68,14 +70,26 @@ export interface Etapa {
   hasta: string | null; // YYYY-MM, inclusive; null = still running
 }
 
-export type TipoMovimiento = 'gasto' | 'aporte' | 'retiro' | 'pago_deuda';
+/** 'saldo' is a payment between the two that settles "Cuentas entre los dos". */
+export type TipoMovimiento = 'gasto' | 'aporte' | 'retiro' | 'pago_deuda' | 'saldo';
 
-/** Anything that moves money: an expense, an extra contribution, a withdrawal from a fund, a debt payment. */
+/** Who an expense is for. casa = the house; dos = both of them, outside the house. */
+export type Para = 'casa' | 'dos' | Persona;
+
+/**
+ * Anything that moves money: an expense, an extra contribution, a withdrawal from a fund, a debt payment,
+ * or a payment between the two.
+ */
 export interface Movimiento {
   id: string;
   fecha: string; // YYYY-MM-DD
   tipo: TipoMovimiento;
+  /** Who paid. */
   persona: Persona;
+  /** gasto: who it is for (null on old rows: read from the category). saldo: who received the payment. */
+  para: Para | null;
+  /** Who wrote it down; only they can edit or delete it. */
+  anotadoPor: Persona;
   categoriaId: string | null; // gasto
   metaId: string | null; // aporte, retiro
   deudaId: string | null; // pago_deuda
@@ -107,5 +121,8 @@ export interface AporteMes {
 }
 
 export const AJUSTE_CASA = 'ajuste-casa';
+
+/** First month of "Cuentas entre los dos". From this month on the house transfer (AJUSTE_CASA) is gone. */
+export const INICIO_CUENTAS = '2026-12';
 
 export const mesDe = (fecha: string): string => fecha.slice(0, 7);

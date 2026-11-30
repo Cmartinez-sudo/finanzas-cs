@@ -1,27 +1,19 @@
-/** Inicio: what is left to spend this month, pending transfers, and the budget per category. */
-
+/** Inicio: the balance between the two, Sofía towards the rent, what you have left, and the checklist. */
+import { mesActual } from '../core/fechas';
 import { fmtUSD, sumCents } from '../core/money';
-import { AJUSTE_CASA, otra, type Persona } from '../core/model';
-import {
-  aportesPlan,
-  categoriasPasadas,
-  checklistDe,
-  gastadoEn,
-  partesCasa,
-  presupuestoPersonal,
-  sobrante,
-  type ItemChecklist,
-} from '../core/plan';
-import { catsGrupo, catsPersona, nombreClave, plan as planDe } from '../app/selectores';
+import { AJUSTE_CASA, INICIO_CUENTAS, otra, type Persona } from '../core/model';
+import { checklistDe, presupuestoPersonal, type ItemChecklist } from '../core/plan';
+import { cuentaDelMes, gastadoPara, quienDebe, saldoHasta } from '../core/cuentas';
+import { nombreClave, plan as planDe } from '../app/selectores';
 import { get, getRepo, set, type Estado } from '../app/store';
 import type { Datos } from '../data/repo';
 import { onChange, onClick } from '../ui/eventos';
 import { haptic, toast, toastError } from '../ui/feedback';
 import { cx, html, type Html } from '../ui/html';
 import { icon } from '../ui/icons';
-import { NOMBRE, t } from '../strings';
-import { bloquePresupuesto, cabecera, diasRestantes, selectorMes } from './comunes';
-import { tarjetaSobrante } from './resumen';
+import { t } from '../strings';
+import { cabecera, diasRestantes, selectorMes } from './comunes';
+import { abrirMovimiento } from './movimiento';
 
 function itemTexto(d: Datos, i: ItemChecklist): { titulo: string; sub: string } {
   if (i.tipo === 'ajuste') return { titulo: t.ajusteCasa(otra(i.persona)), sub: t.ajusteCasaSub };
@@ -57,25 +49,30 @@ function pendientes(d: Datos, e: Estado): Html {
     </label>`;
   };
   const otrosHechos = otros.filter((i) => i.hecho).length;
-  return html`<section aria-labelledby="pend-t">
-    <div class="row" style="margin:0 16px 6px">
-      <h2 id="pend-t" class="t-title3">${t.pendientes}</h2>
-      <span class="tag ${hechos === mios.length ? 'good' : ''}">${hechos} de ${mios.length}</span>
-    </div>
-    <div class="list">
+  if (!mios.length && !otros.length) return html``;
+  return html`<details class="card disclosure" style="padding-block:4px">
+    <summary>
+      <span
+        >${t.pendientes}
+        <span class="tag ${hechos === mios.length ? 'good' : ''}" style="margin-left:6px"
+          >${hechos} de ${mios.length}</span
+        ></span
+      >
+    </summary>
+    <div class="list" style="box-shadow:none;margin:0 -16px">
       ${mios.length ? mios.map((i) => fila(i, true)) : html`<p class="cell muted">${t.pendientesListo}</p>`}
     </div>
-    <p class="section-foot">${falta ? t.pendientesFalta(falta) : t.pendientesListo}</p>
+    <p class="t-foot muted" style="padding:8px 0">${falta ? t.pendientesFalta(falta) : t.pendientesListo}</p>
     ${
       otros.length
-        ? html`<details class="disclosure card" style="margin-top:12px;padding-block:4px">
+        ? html`<details class="disclosure" style="padding-block:4px">
             <summary>${t.pendientesOtro(otra(e.persona), otrosHechos, otros.length)}</summary>
             <div class="list" style="box-shadow:none;margin:0 -16px">${otros.map((i) => fila(i, false))}</div>
             <p class="t-foot muted" style="padding:8px 0">${t.soloOtro(otra(e.persona))}</p>
           </details>`
         : ''
     }
-  </section>`;
+  </details>`;
 }
 
 /** Shown until there is a plan: the setup steps in order, each one ticked when done. */
@@ -110,73 +107,120 @@ function primerosPasos(d: Datos): Html {
   </div>`;
 }
 
+/** The balance between the two, with "Saldar". */
+function tarjetaSaldo(d: Datos, e: Estado): Html {
+  if (e.mes < INICIO_CUENTAS)
+    return html`<section class="card" aria-label="${t.cuentas}">
+      <p class="t-foot muted">${t.cuentas}</p>
+      <p class="t-sub" style="margin-top:4px">${t.empiezaDic}</p>
+    </section>`;
+  const s = saldoHasta(d.planes, d.categorias, d.movimientos, e.mes);
+  const debe = quienDebe(s.total);
+  // "Saldar" settles the balance as of today, from any month up to this one.
+  const hoyMes = mesActual();
+  const actual = e.mes === hoyMes ? s : saldoHasta(d.planes, d.categorias, d.movimientos, hoyMes);
+  const pendiente = e.mes <= hoyMes ? quienDebe(actual.total) : null;
+  const sub =
+    s.anterior === 0
+      ? ''
+      : debe && Math.sign(s.anterior) === Math.sign(s.total)
+        ? t.incluyeAnterior(Math.abs(s.anterior))
+        : t.incluyeAFavor(Math.abs(s.anterior));
+  return html`<section class="hero" aria-label="${t.cuentas}">
+    <p class="eyebrow">${debe ? t.leDebe(debe.de, debe.a) : t.cuentas}</p>
+    <p class="big">${debe ? fmtUSD(debe.montoCents, 'exact') : t.aMano}</p>
+    ${debe ? (sub ? html`<p>${sub}</p>` : '') : html`<p>${t.aManoSub}</p>`}
+    ${
+      pendiente
+        ? html`<button
+            class="btn small saldar"
+            data-on="saldar"
+            data-de="${pendiente.de}"
+            data-monto="${pendiente.montoCents}"
+          >
+            ${t.saldar}
+          </button>`
+        : ''
+    }
+  </section>`;
+}
+
+/** How far Sofía is towards the month's rent. */
+function haciaRenta(d: Datos, e: Estado): Html {
+  if (e.mes < INICIO_CUENTAS) return html``;
+  const c = cuentaDelMes(d.planes, d.categorias, d.movimientos, e.mes);
+  if (!c.rentaCents) return html``;
+  const pct = Math.min(100, (c.sofiaCasaCents / c.rentaCents) * 100);
+  return html`<section class="card k-sofia" aria-label="${t.hastaRenta('sofia')}">
+    <div class="row">
+      <h2 class="t-headline">${t.hastaRenta('sofia')}</h2>
+      <span class="num">${t.deRenta(c.sofiaCasaCents, c.rentaCents)}</span>
+    </div>
+    <div class="bar" aria-hidden="true" style="margin-top:10px"><i style="width:${pct.toFixed(1)}%"></i></div>
+    ${c.sofiaCasaCents >= c.rentaCents ? html`<p class="t-foot muted" style="margin-top:8px">${t.rentaCubierta}</p>` : ''}
+  </section>`;
+}
+
+/** The numbers behind the balance, folded. */
+function comoSeCalculo(d: Datos, e: Estado): Html {
+  if (e.mes < INICIO_CUENTAS) return html``;
+  const s = saldoHasta(d.planes, d.categorias, d.movimientos, e.mes);
+  const c = s.mes;
+  const fila = (n: string, v: number, cls = '') =>
+    html`<dt class="${cls}">${n}</dt>
+      <dd class="${cls}">${fmtUSD(v, 'exact')}</dd>`;
+  const conSigno = (n: string, v: number, cls = '') =>
+    html`<dt class="${cls}">${n}</dt>
+      <dd class="${cls}">${v > 0 ? '+' : ''}${fmtUSD(v, 'exact')}</dd>`;
+  return html`<details class="card disclosure" style="padding-block:4px">
+    <summary>${t.comoSeCalculo}</summary>
+    <dl class="dl" style="padding-bottom:4px">
+      ${fila(t.calc.renta, c.rentaCents)} ${fila(t.calc.sofiaCasa, c.sofiaCasaCents)}
+      ${c.faltaSofiaCents ? fila(t.calc.faltaSofia, c.faltaSofiaCents) : ''}
+      ${fila(t.calc.carlosExtra, c.carlosCasaCents)} ${fila(t.calc.aRepartir, c.excedenteCents)}
+      ${fila(t.calc.parteCarlos(c.pctCarlos), c.parteCarlosCents)}
+      ${conSigno(t.calc.casa, c.netoCasa, 'total')} ${conSigno(t.calc.dos, c.netoDos)}
+      ${conSigno(t.calc.delOtro, c.netoDelOtro)} ${conSigno(t.calc.pagos, c.netoPagos)}
+      ${conSigno(t.calc.anterior, s.anterior)} ${conSigno(t.calc.total, s.total, 'total')}
+    </dl>
+    <p class="t-foot muted" style="padding-bottom:12px">${t.calc.signo}</p>
+  </details>`;
+}
+
 export function vistaInicio(e: Estado): Html {
   const d = e.datos as Datos;
-  const v = e.verPersona,
-    mio = v === e.persona;
   const plan = planDe(d, e.mes);
   const head = cabecera(t.hola(e.persona));
   if (!plan) return html`${head}${primerosPasos(d)}`;
 
-  const cats = catsPersona(d, v);
-  const pres = presupuestoPersonal(plan, d.categorias, v);
-  const gastado = gastadoEn(d.movimientos, e.mes, cats);
+  const p = e.persona;
+  const pres = presupuestoPersonal(plan, d.categorias, p);
+  const gastado = gastadoPara(d.movimientos, d.categorias, e.mes, p);
   const queda = pres - gastado;
   const dr = diasRestantes(e.mes);
-  const pasadas = [
-    ...categoriasPasadas(plan, d.movimientos, e.mes, catsGrupo(d, 'casa')).map((c) => `${c.nombre} (casa)`),
-    ...categoriasPasadas(plan, d.movimientos, e.mes, cats).map((c) => c.nombre),
-  ];
-  const aportes = sumCents(Object.values(aportesPlan(plan, v)));
 
   return html`${head}
     <div class="stack">
-      ${selectorMes()}
-      <div class="seg" role="group" aria-label="Ver presupuesto de">
-        <button data-on="ver-persona" data-p="${e.persona}" aria-pressed="${mio}">${t.loMio}</button>
-        <button data-on="ver-persona" data-p="${otra(e.persona)}" aria-pressed="${!mio}">
-          ${t.loDe(otra(e.persona))}
-        </button>
-      </div>
-
-      <section class="${cx('hero', queda < 0 && 'neg')}" aria-label="${mio ? t.teQueda : t.leQueda(v)}">
-        <p class="eyebrow">${mio ? t.teQueda : t.leQueda(v)}</p>
-        <p class="big">${fmtUSD(queda)}</p>
-        <p>${t.dePresupuesto(pres)}${dr ? t.diasRestantes(dr) : ''}</p>
-        <div class="meter" aria-hidden="true">
+      ${selectorMes()} ${tarjetaSaldo(d, e)} ${haciaRenta(d, e)}
+      <section class="${cx('card', `k-${p}`)}" aria-label="${t.teQueda}">
+        <div class="row">
+          <h2 class="t-headline">${t.teQueda}</h2>
+          <b class="${cx('num', queda < 0 && 'bad')}">${fmtUSD(queda)}</b>
+        </div>
+        <div class="bar" aria-hidden="true" style="margin-top:10px">
           <i style="width:${pres ? Math.min(100, Math.max(0, (gastado / pres) * 100)).toFixed(1) : 0}%"></i>
         </div>
+        <p class="t-foot muted" style="margin-top:8px">
+          ${t.dePresupuesto(pres)}${dr ? t.diasRestantes(dr) : ''}
+        </p>
       </section>
-
-      ${pasadas.length ? html`<p class="notice" role="note">${icon('alerta')}<span>${t.pasados} ${pasadas.join(', ')}</span></p>` : ''}
-
-      <div class="wide-2">
-        <div class="stack">${tarjetaSobrante(d, e)} ${pendientes(d, e)}</div>
-        <div class="stack">
-          ${bloquePresupuesto(mio ? t.tusFijos : t.fijosDe(v), NOMBRE[v], v, cats, plan, d.movimientos, e.mes)}
-          ${bloquePresupuesto(t.casa, t.compartido, 'casa', catsGrupo(d, 'casa'), plan, d.movimientos, e.mes)}
-          ${bloquePresupuesto(t.imprevisto, t.compartido, 'imprevisto', catsGrupo(d, 'imprevisto'), plan, d.movimientos, e.mes)}
-          <details class="card disclosure" style="padding-block:4px">
-            <summary>${t.comoSeReparte(mio, v)}</summary>
-            <dl class="dl" style="padding-bottom:12px">
-              <dt>${t.ingreso}</dt>
-              <dd>${fmtUSD(plan.ingresos[v], 'whole')}</dd>
-              <dt>${t.parteCasa}</dt>
-              <dd>−${fmtUSD(partesCasa(plan, d.categorias)[v], 'whole')}</dd>
-              <dt>${t.fijosLibre}</dt>
-              <dd>−${fmtUSD(pres, 'whole')}</dd>
-              <dt>${t.aportesMes}</dt>
-              <dd>−${fmtUSD(aportes, 'whole')}</dd>
-              <dt class="total">${t.sobrantePlan}</dt>
-              <dd class="total">${fmtUSD(sobrante(plan, d.categorias, v), 'whole')}</dd>
-            </dl>
-          </details>
-        </div>
-      </div>
+      ${pendientes(d, e)} ${comoSeCalculo(d, e)}
     </div>`;
 }
 
-onClick('ver-persona', (el) => set({ verPersona: el.dataset.p as Persona }));
+onClick('saldar', (el) =>
+  abrirMovimiento(null, { de: el.dataset.de as Persona, montoCents: Number(el.dataset.monto) }),
+);
 
 onChange('marcar', async (el) => {
   const input = el as HTMLInputElement;

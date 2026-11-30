@@ -1,30 +1,52 @@
 /**
- * Sheet to add or edit a movement: expense, extra contribution, withdrawal or debt payment.
- * The cost is valued in real dollars with the rates of the movement's date and frozen on save.
+ * Sheet to write down a movement. The main flow is an expense:
+ * amount → who paid → who it is for → category (optional) → date → save.
+ * Contributions, withdrawals and debt payments are a secondary action at the bottom; "Saldar" opens
+ * this same sheet as a payment between the two. The cost is valued in real dollars with the rates
+ * of the movement's date and frozen on save.
  */
 import { costoReal, TasaFaltante, tasasDelDia, type Moneda } from '../core/fx';
 import { diaCorto, hoy, haceDias, mesActual, mesLargo } from '../core/fechas';
-import { centsToInput, fmtTasa, fmtUSD, parseDecimal, parseMonto } from '../core/money';
-import { mesDe, type Movimiento, type Persona, type TipoMovimiento } from '../core/model';
+import { centsToInput, fmtTasa, fmtUSD, parseDecimal, parseMonto, type Cents } from '../core/money';
+import {
+  INICIO_CUENTAS,
+  PERSONAS,
+  mesDe,
+  otra,
+  type Movimiento,
+  type Para,
+  type Persona,
+  type TipoMovimiento,
+} from '../core/model';
 import { aportesPlan, itemHecho } from '../core/plan';
+import { paraDe, rentaId } from '../core/cuentas';
 import { catsGrupo, catsPersona, deudasActivas, metasActivas, plan as planDe } from '../app/selectores';
 import { get, getRepo, recargar, recordar, set } from '../app/store';
 import { nuevoId } from '../data/repo';
 import { haptic, toast, toastError } from '../ui/feedback';
 import { $, html } from '../ui/html';
+import { icon } from '../ui/icons';
 import { abrirSheet, cerrarSheet, sheetMarkup } from '../ui/sheet';
-import { t } from '../strings';
-
-type GrupoSel = 'casa' | 'mio' | 'imprevisto';
+import { NOMBRE, t } from '../strings';
 
 interface Form {
   editando: Movimiento | null;
   tipo: TipoMovimiento;
   moneda: Moneda;
-  grupo: GrupoSel;
+  /** Who paid (expense and payment between the two). */
+  pago: Persona;
+  para: Para;
+  /** Category (optional, expense), goal or debt. */
   destino: string | null;
   fecha: string;
   otraTasa: boolean;
+  conNota: boolean;
+}
+
+/** Opens the sheet as "Saldar": a payment from `de` to the other one, amount prefilled. */
+export interface Saldar {
+  de: Persona;
+  montoCents: Cents;
 }
 
 const leer = (k: string) => {
@@ -38,38 +60,35 @@ const leer = (k: string) => {
 let f: Form;
 let dlg: HTMLDialogElement | null = null;
 
-function grupoDe(catId: string | null, p: Persona): GrupoSel {
-  const c = get().datos?.categorias.find((x) => x.id === catId);
-  if (!c) return 'casa';
-  return c.grupo === 'personal' ? (c.persona === p ? 'mio' : 'casa') : c.grupo;
-}
+const PARAS: Para[] = ['casa', 'dos', 'carlos', 'sofia'];
 
-export function abrirMovimiento(id: string | null): void {
+export function abrirMovimiento(id: string | null, saldar?: Saldar): void {
   const e = get(),
     d = e.datos;
   if (!d) return;
   const m = id ? (d.movimientos.find((x) => x.id === id) ?? null) : null;
-  if (m && m.persona !== e.persona) return;
-  const ultimoGrupo = (leer(`grupo-${e.persona}`) as GrupoSel | null) ?? 'casa';
+  if (m && m.anotadoPor !== e.persona) return;
+  const tipo: TipoMovimiento = m?.tipo ?? (saldar ? 'saldo' : 'gasto');
+  const para: Para = m?.tipo === 'gasto' ? paraDe(m, d.categorias) : 'casa';
   f = {
     editando: m,
-    tipo: m?.tipo ?? 'gasto',
-    moneda: m?.moneda ?? (leer('moneda') as Moneda | null) ?? 'USD',
-    grupo: m ? grupoDe(m.categoriaId, e.persona) : ultimoGrupo,
-    destino: m ? (m.categoriaId ?? m.metaId ?? m.deudaId) : null,
-    fecha: m?.fecha ?? (e.mes === mesActual() ? hoy() : `${e.mes}-01`),
+    tipo,
+    moneda: m?.moneda ?? (saldar ? 'USD' : ((leer('moneda') as Moneda | null) ?? 'USD')),
+    pago: m?.persona ?? saldar?.de ?? e.persona,
+    para,
+    destino: m ? (m.categoriaId ?? m.metaId ?? m.deudaId) : tipo === 'gasto' ? leer(`cat-${para}`) : null,
+    fecha: m?.fecha ?? (saldar || e.mes === mesActual() ? hoy() : `${e.mes}-01`),
     otraTasa: m?.tasaManual ?? false,
+    conNota: Boolean(m?.nota),
   };
-  if (!f.destino && f.tipo === 'gasto') f.destino = leer(`cat-${f.grupo}`);
+  const monto = m ? centsToInput(m.montoCents) : saldar ? centsToInput(saldar.montoCents) : '';
 
-  const cuerpo = html` <div class="seg" role="group" aria-label="Tipo" id="mv-tipo"></div>
+  const cuerpo = html`<div id="mv-modo"></div>
     <div>
-      <div class="seg compact" role="group" aria-label="Moneda" id="mv-moneda"></div>
-      <p class="t-foot muted" id="mv-moneda-ayuda" style="margin:6px 4px 0"></p>
-    </div>
-    <div>
-      <label class="amount-field" for="mv-monto">
-        <span class="cur" id="mv-cur">$</span>
+      <div class="amount-field">
+        <select id="mv-moneda" class="cur" aria-label="Moneda">
+          ${(['USD', 'VES', 'USD_BCV'] as const).map((k) => html`<option value="${k}" ${k === f.moneda ? 'selected' : ''}>${t.monedaCorta[k]}</option>`)}
+        </select>
         <input
           id="mv-monto"
           type="text"
@@ -77,10 +96,10 @@ export function abrirMovimiento(id: string | null): void {
           autocomplete="off"
           placeholder="0"
           aria-label="${t.monto}"
-          value="${m ? centsToInput(m.montoCents) : ''}"
+          value="${monto}"
           aria-describedby="mv-equiv"
         />
-      </label>
+      </div>
       <p class="equiv" id="mv-equiv" aria-live="polite"></p>
     </div>
     <div id="mv-tasa" class="stack" style="gap:8px">
@@ -105,6 +124,8 @@ export function abrirMovimiento(id: string | null): void {
         /></label>
       </div>
     </div>
+    <div id="mv-quien"></div>
+    <div id="mv-para"></div>
     <div id="mv-destino"></div>
     <p class="notice info" id="mv-hint" hidden></p>
     <div>
@@ -123,19 +144,25 @@ export function abrirMovimiento(id: string | null): void {
       </div>
     </div>
     <div>
-      <label class="field-label" for="mv-nota">${t.nota}</label>
-      <input
-        id="mv-nota"
-        class="text-input"
-        type="text"
-        maxlength="120"
-        placeholder="${t.notaEj}"
-        value="${m?.nota ?? ''}"
-      />
+      <button type="button" class="link" id="mv-nota-btn" ${f.conNota ? 'hidden' : ''}>
+        ${icon('mas')} ${t.agregarNota}
+      </button>
+      <div id="mv-nota-fila" ${f.conNota ? '' : 'hidden'}>
+        <label class="field-label" for="mv-nota">${t.nota}</label>
+        <input
+          id="mv-nota"
+          class="text-input"
+          type="text"
+          maxlength="120"
+          placeholder="${t.notaEj}"
+          value="${m?.nota ?? ''}"
+        />
+      </div>
     </div>
     <p class="error-text" id="mv-err" role="alert" hidden></p>
     <button class="btn wide" id="mv-guardar" type="button">${t.guardarGasto}</button>
-    ${m ? html`<button class="btn destructive wide" id="mv-borrar" type="button">${t.borrar}</button>` : ''}`;
+    ${m ? html`<button class="btn destructive wide" id="mv-borrar" type="button">${t.borrar}</button>` : ''}
+    <div id="mv-otros"></div>`;
 
   abrirSheet(sheetMarkup('mv', titulo(), cuerpo), (dd) => {
     dlg = dd;
@@ -149,6 +176,11 @@ export function abrirMovimiento(id: string | null): void {
 
 const titulo = () => (f.editando ? t.editar[f.tipo] : t.nuevo[f.tipo]);
 
+const seg = <K extends string>(opts: Array<[K, string]>, sel: K | null, accion: string, label: string) =>
+  html`<div class="seg" role="group" aria-label="${label}">
+    ${opts.map(([k, n]) => html`<button type="button" data-a="${accion}" data-v="${k}" aria-pressed="${k === sel}">${n}</button>`)}
+  </div>`;
+
 function pintar() {
   if (!dlg) return;
   const e = get(),
@@ -156,88 +188,98 @@ function pintar() {
   if (!d) return;
   const q = <T extends HTMLElement = HTMLElement>(s: string) => $<T>(s, dlg as HTMLDialogElement) as T;
   q('#mv-t').textContent = titulo();
+  const gasto = f.tipo === 'gasto',
+    saldo = f.tipo === 'saldo',
+    otro = !gasto && !saldo;
 
-  const seg = <K extends string>(opts: Array<[K, string]>, sel: K, accion: string) =>
-    opts.map(
-      ([k, n]) =>
-        html`<button type="button" data-a="${accion}" data-v="${k}" aria-pressed="${k === sel}">
-          ${n}
-        </button>`,
-    );
-  q('#mv-tipo').innerHTML = html`${seg(
-    (['gasto', 'aporte', 'retiro', 'pago_deuda'] as const).map(
-      (k) => [k, t.tipos[k]] as [TipoMovimiento, string],
-    ),
-    f.tipo,
-    'tipo',
-  )}`.s;
-  q('#mv-moneda').innerHTML = html`${seg(
-    (['USD', 'VES', 'USD_BCV'] as const).map((k) => [k, t.monedas[k]] as [Moneda, string]),
-    f.moneda,
-    'moneda',
-  )}`.s;
-  q('#mv-moneda-ayuda').textContent = t.monedaAyuda[f.moneda];
-  q('#mv-cur').textContent = f.moneda === 'VES' ? 'Bs' : '$';
+  // Contributions, withdrawals and debt payments: their own picker and a way back to expenses.
+  q('#mv-modo').innerHTML = otro
+    ? html`${seg(
+        (['aporte', 'retiro', 'pago_deuda'] as const).map((k) => [k, t.tipos[k]] as [TipoMovimiento, string]),
+        f.tipo,
+        'tipo',
+        'Tipo',
+      )}${f.editando ? '' : html`<button type="button" class="link" data-a="tipo" data-v="gasto" style="margin-top:6px">${icon('izq')} ${t.esGasto}</button>`}`
+        .s
+    : '';
+  q('#mv-otros').innerHTML =
+    gasto && !f.editando
+      ? html`<p class="t-foot muted" style="text-align:center;margin:4px 0 0">
+          ${t.noEsGasto}
+          ${(['aporte', 'retiro', 'pago_deuda'] as const).map((k, i) => html`${i ? ' · ' : ' '}<button type="button" class="link" data-a="tipo" data-v="${k}">${t.tipos[k]}</button>`)}
+        </p>`.s
+      : '';
+
   q('#mv-tasa').hidden = f.moneda === 'USD';
   q('#mv-otra-fila').hidden = !f.otraTasa;
-
   const tasas = tasasDelDia(d.historial, f.fecha);
-  q('#mv-tasa-info').textContent = t.tasaDelDia(
-    diaCorto(f.fecha),
-    fmtTasa(tasas.bcv),
-    fmtTasa(tasas.binance),
-  );
+  q('#mv-tasa-info').textContent =
+    `${t.monedaAyuda[f.moneda]} ${t.tasaDelDia(diaCorto(f.fecha), fmtTasa(tasas.bcv), fmtTasa(tasas.binance))}`;
 
-  // Destination picker
-  let opciones: Array<[string, string]>;
-  let extra = html``;
-  let etiqueta = t.categoria;
-  if (f.tipo === 'gasto') {
-    const cats = f.grupo === 'mio' ? catsPersona(d, e.persona) : catsGrupo(d, f.grupo);
+  // Who paid (and, for a payment between the two, the other one receives it).
+  q('#mv-quien').innerHTML =
+    gasto || saldo
+      ? html`<span class="field-label">${t.quienPago}</span>${seg(
+            PERSONAS.map((p) => [p, NOMBRE[p]] as [Persona, string]),
+            f.pago,
+            'pago',
+            t.quienPago,
+          )}`.s
+      : '';
+  q('#mv-para').innerHTML = gasto
+    ? html`<span class="field-label">${t.paraQuien}</span>${seg(
+          PARAS.map((p) => [p, p === 'casa' ? t.casa : p === 'dos' ? t.losDos : NOMBRE[p]] as [Para, string]),
+          f.para,
+          'para',
+          t.paraQuien,
+        )}`.s
+    : '';
+
+  // Category (optional) / goal / debt
+  let opciones: Array<[string, string]> = [];
+  let etiqueta = t.categoriaOpcional;
+  if (gasto) {
+    const cats =
+      f.para === 'casa'
+        ? [...catsGrupo(d, 'casa'), ...catsGrupo(d, 'imprevisto')]
+        : f.para === 'dos'
+          ? catsGrupo(d, 'dos')
+          : catsPersona(d, f.para);
     opciones = cats.map((c) => [c.id, c.nombre]);
-    extra = html`<div class="seg" role="group" aria-label="${t.grupo}" style="margin-bottom:10px">
-      ${seg<GrupoSel>(
-        [
-          ['casa', t.casa],
-          ['mio', t.mio],
-          ['imprevisto', t.imprevisto],
-        ],
-        f.grupo,
-        'grupo',
-      )}
-    </div>`;
-    if (!opciones.some(([id]) => id === f.destino))
-      f.destino = opciones.length === 1 ? (opciones[0]?.[0] ?? null) : null;
+    if (!opciones.some(([id]) => id === f.destino)) f.destino = null;
   } else if (f.tipo === 'pago_deuda') {
     etiqueta = t.queDeuda;
     opciones = deudasActivas(d)
       .sort((a, b) => Number(b.persona === e.persona) - Number(a.persona === e.persona))
       .map((x) => [x.id, x.nombre]);
-  } else {
+  } else if (otro) {
     etiqueta = f.tipo === 'aporte' ? t.aQueFondo : t.deQueFondo;
     opciones = metasActivas(d)
       .filter((m) => m.persona === null || m.persona === e.persona)
       .map((m) => [m.id, m.nombre]);
   }
-  if (f.tipo !== 'gasto' && !opciones.some(([id]) => id === f.destino)) f.destino = opciones[0]?.[0] ?? null;
-  q('#mv-destino').innerHTML = html`<span class="field-label" id="mv-dest-l">${etiqueta}</span>${extra}
-    <div class="pick-grid" role="group" aria-labelledby="mv-dest-l">
-      ${opciones.length ? opciones.map(([id, n]) => html`<button type="button" data-a="destino" data-v="${id}" aria-pressed="${id === f.destino}">${n}</button>`) : html`<p class="t-foot muted">${f.tipo === 'gasto' ? t.sinCategorias : f.tipo === 'pago_deuda' ? t.sinDeudas : t.sinFondos}</p>`}
-    </div>`.s;
+  if (otro && !opciones.some(([id]) => id === f.destino)) f.destino = opciones[0]?.[0] ?? null;
+  q('#mv-destino').innerHTML = saldo
+    ? ''
+    : html`<span class="field-label" id="mv-dest-l">${etiqueta}</span>
+        <div class="pick-grid" role="group" aria-labelledby="mv-dest-l">
+          ${opciones.length ? opciones.map(([id, n]) => html`<button type="button" data-a="destino" data-v="${id}" aria-pressed="${id === f.destino}">${n}</button>`) : html`<p class="t-foot muted">${gasto ? t.sinCategorias : f.tipo === 'pago_deuda' ? t.sinDeudas : t.sinFondos}</p>`}
+        </div>`.s;
 
-  q('#mv-dias').innerHTML = html`${seg(
+  q('#mv-dias').innerHTML = html`${(
     [
       [hoy(), t.hoy],
       [haceDias(1), t.ayer],
-    ],
-    f.fecha,
-    'dia',
+    ] as Array<[string, string]>
+  ).map(
+    ([k, n]) =>
+      html`<button type="button" data-a="dia" data-v="${k}" aria-pressed="${k === f.fecha}">${n}</button>`,
   )}`.s;
-  q('#mv-guardar').textContent = f.editando ? t.guardar : t.guardarGasto;
+  q('#mv-guardar').textContent = f.editando ? t.guardar : saldo ? t.saldar : t.guardarGasto;
   calcular();
 }
 
-/** Recomputes the real-cost line and the contribution hint without touching the inputs. */
+/** Recomputes the real-cost line and the hint without touching the inputs. */
 function calcular(): {
   costo: ReturnType<typeof costoReal> | null;
   monto: number | null;
@@ -265,30 +307,41 @@ function calcular(): {
       >${costo.ahorroBrechaCents > 0 ? html` · ${t.ahorroBrecha(costo.ahorroBrechaCents)}` : ''}`.s;
   else eq.textContent = '';
 
-  // Contribution hint, as in the original app
   const h = q('#mv-hint');
-  const e = get();
-  const plan = planDe(d, mesDe(f.fecha));
-  if (f.tipo !== 'aporte' || !f.destino || !plan) h.hidden = true;
-  else {
-    const p = aportesPlan(plan, e.persona)[f.destino] ?? 0;
-    const mes = mesDe(f.fecha);
-    const yaCubre =
-      f.editando?.tipo === 'aporte' &&
-      f.editando.metaId === f.destino &&
-      mesDe(f.editando.fecha) === mes &&
-      f.editando.planCubiertoCents > 0;
-    const real = costo?.realCents ?? 0;
-    h.textContent = !p
-      ? t.aporteHint.sinPlan
-      : itemHecho(d.aportes, mes, e.persona, f.destino) && !yaCubre
-        ? t.aporteHint.yaMarcado(p, mesLargo(mes))
-        : real >= p
-          ? t.aporteHint.marcara(p, mesLargo(mes), real - p)
-          : t.aporteHint.falta(p);
-    h.hidden = false;
-  }
+  h.textContent = pista(costo?.realCents ?? 0);
+  h.hidden = !h.textContent;
   return { costo, monto, error };
+}
+
+/** One line of help under the pickers, or '' for none. */
+function pista(real: Cents): string {
+  const e = get(),
+    d = e.datos;
+  if (!d) return '';
+  const mes = mesDe(f.fecha);
+  const plan = planDe(d, mes);
+  if (f.tipo === 'saldo') return t.saldarAyuda(f.pago, otra(f.pago));
+  if (f.tipo === 'gasto') {
+    if (f.para !== 'casa' || mes < INICIO_CUENTAS) return '';
+    const esRenta = f.destino !== null && f.destino === rentaId(plan, d.categorias);
+    if (esRenta) return f.pago === 'sofia' ? t.rentaHint : '';
+    return f.pago === 'carlos' ? t.extraHint : '';
+  }
+  if (f.tipo !== 'aporte' || !f.destino || !plan) return '';
+  // Contribution hint, as in the original app
+  const p = aportesPlan(plan, e.persona)[f.destino] ?? 0;
+  const yaCubre =
+    f.editando?.tipo === 'aporte' &&
+    f.editando.metaId === f.destino &&
+    mesDe(f.editando.fecha) === mes &&
+    f.editando.planCubiertoCents > 0;
+  return !p
+    ? t.aporteHint.sinPlan
+    : itemHecho(d.aportes, mes, e.persona, f.destino) && !yaCubre
+      ? t.aporteHint.yaMarcado(p, mesLargo(mes))
+      : real >= p
+        ? t.aporteHint.marcara(p, mesLargo(mes), real - p)
+        : t.aporteHint.falta(p);
 }
 
 function clic(ev: Event) {
@@ -298,17 +351,18 @@ function clic(ev: Event) {
     switch (b.dataset.a) {
       case 'tipo':
         f.tipo = v as TipoMovimiento;
-        f.destino = null;
+        f.destino = f.tipo === 'gasto' ? leer(`cat-${f.para}`) : null;
         break;
-      case 'moneda':
-        f.moneda = v as Moneda;
+      case 'pago':
+        f.pago = v as Persona;
         break;
-      case 'grupo':
-        f.grupo = v as GrupoSel;
-        f.destino = leer(`cat-${f.grupo}`);
+      case 'para':
+        f.para = v as Para;
+        f.destino = leer(`cat-${f.para}`);
         break;
       case 'destino':
-        f.destino = v;
+        // In an expense the category is optional: tapping the chosen one again clears it.
+        f.destino = f.tipo === 'gasto' && f.destino === v ? null : v;
         break;
       case 'dia':
         f.fecha = v;
@@ -321,12 +375,22 @@ function clic(ev: Event) {
   const id = (ev.target as Element).closest('button')?.id;
   if (id === 'mv-guardar') void guardar();
   if (id === 'mv-borrar') void borrar();
+  if (id === 'mv-nota-btn') {
+    f.conNota = true;
+    const dd = dlg as HTMLDialogElement;
+    ($('#mv-nota-btn', dd) as HTMLElement).hidden = true;
+    ($('#mv-nota-fila', dd) as HTMLElement).hidden = false;
+    $<HTMLInputElement>('#mv-nota', dd)?.focus();
+  }
 }
 
 function entrada(ev: Event) {
   const el = ev.target as HTMLInputElement;
   if (el.id === 'mv-otra') {
     f.otraTasa = el.checked;
+    pintar();
+  } else if (el.id === 'mv-moneda') {
+    f.moneda = el.value as Moneda;
     pintar();
   } else if (el.id === 'mv-fecha' && el.value) {
     f.fecha = el.value;
@@ -347,10 +411,9 @@ async function guardar() {
   const { costo, monto, error } = calcular();
   if (!monto || monto <= 0) return fallo(t.montoInvalido);
   if (error || !costo) return fallo(error ?? t.faltaTasa);
-  if (!f.destino)
-    return fallo(
-      f.tipo === 'gasto' ? t.eligeCategoria : f.tipo === 'pago_deuda' ? t.eligeDeuda : t.eligeFondo,
-    );
+  const gasto = f.tipo === 'gasto',
+    saldo = f.tipo === 'saldo';
+  if (!gasto && !saldo && !f.destino) return fallo(f.tipo === 'pago_deuda' ? t.eligeDeuda : t.eligeFondo);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(f.fecha)) return fallo(t.fecha);
 
   const repo = getRepo();
@@ -359,8 +422,11 @@ async function guardar() {
     id: viejo?.id ?? nuevoId(),
     fecha: f.fecha,
     tipo: f.tipo,
-    persona: e.persona,
-    categoriaId: f.tipo === 'gasto' ? f.destino : null,
+    // Contributions, withdrawals and debt payments are always your own.
+    persona: gasto || saldo ? f.pago : e.persona,
+    para: gasto ? f.para : saldo ? otra(f.pago) : null,
+    anotadoPor: viejo?.anotadoPor ?? e.persona,
+    categoriaId: gasto ? f.destino : null,
     metaId: f.tipo === 'aporte' || f.tipo === 'retiro' ? f.destino : null,
     deudaId: f.tipo === 'pago_deuda' ? f.destino : null,
     moneda: f.moneda,
@@ -375,11 +441,8 @@ async function guardar() {
     planCubiertoCents: 0,
     creadoEn: viejo?.creadoEn ?? Date.now(),
   };
-  recordar('moneda', f.moneda);
-  if (f.tipo === 'gasto') {
-    recordar(`grupo-${e.persona}`, f.grupo);
-    recordar(`cat-${f.grupo}`, f.destino);
-  }
+  if (!saldo) recordar('moneda', f.moneda);
+  if (gasto) recordar(`cat-${f.para}`, f.destino ?? '');
   cerrarSheet(dlg);
   haptic();
   try {

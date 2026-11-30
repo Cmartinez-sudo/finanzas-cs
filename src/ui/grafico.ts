@@ -99,6 +99,7 @@ export function tarjetaGrafico(g: SpecGrafico): Html {
 const TOKENS = [
   'casa',
   'imprevisto',
+  'dos',
   'carlos',
   'sofia',
   'ingreso',

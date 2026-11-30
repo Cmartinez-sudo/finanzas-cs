@@ -1,6 +1,6 @@
 /** All user-facing text lives here so it can be reviewed in one place and translated later. */
 import { fmtUSD, type Cents } from './core/money';
-import type { Persona } from './core/model';
+import type { Para, Persona } from './core/model';
 
 export const NOMBRE: Record<Persona, string> = { carlos: 'Carlos', sofia: 'Sofía' };
 
@@ -31,11 +31,37 @@ export const t = {
   demo: 'Modo demo: datos de ejemplo guardados solo en este navegador.',
 
   // Inicio
-  loMio: 'Lo mío',
-  loDe: (p: Persona) => `Lo de ${NOMBRE[p]}`,
-  teQueda: 'Te queda para gastar',
-  leQueda: (p: Persona) => `A ${NOMBRE[p]} le queda`,
+  teQueda: 'Te queda este mes',
   dePresupuesto: (c: Cents) => `de ${fmtUSD(c, 'whole')} en fijos y gasto libre`,
+
+  // Cuentas entre los dos
+  cuentas: 'Cuentas entre los dos',
+  leDebe: (de: Persona, a: Persona) => `${NOMBRE[de]} le debe a ${NOMBRE[a]}`,
+  aMano: 'Están a mano',
+  aManoSub: 'Nadie le debe nada a nadie.',
+  incluyeAnterior: (c: Cents) => `Incluye ${fmtUSD(c)} de meses anteriores`,
+  incluyeAFavor: (c: Cents) => `Ya descuenta ${fmtUSD(c)} a favor de meses anteriores`,
+  saldar: 'Saldar',
+  empiezaDic: 'Las cuentas entre los dos empiezan en diciembre de 2026.',
+  hastaRenta: (p: Persona) => `${NOMBRE[p]} hacia la renta`,
+  deRenta: (c: Cents, r: Cents) => `${fmtUSD(c)} de ${fmtUSD(r, 'whole')}`,
+  rentaCubierta: 'Renta cubierta: lo que pase se reparte según el sueldo.',
+  comoSeCalculo: 'Cómo se calculó el saldo',
+  calc: {
+    sofiaCasa: 'Sofía pagó en la casa',
+    renta: 'Renta del mes (la paga Carlos)',
+    faltaSofia: 'Le faltó a Sofía para la renta',
+    carlosExtra: 'Carlos pagó en la casa (aparte de la renta)',
+    aRepartir: 'A repartir según el sueldo',
+    parteCarlos: (pct: number) => `Parte de Carlos (${(pct * 100).toFixed(2).replace('.', ',')} %)`,
+    casa: 'Resultado de la casa',
+    dos: 'Los dos (mitad y mitad)',
+    delOtro: 'Pagos de cosas del otro',
+    pagos: 'Pagos entre los dos',
+    anterior: 'Meses anteriores',
+    total: 'Saldo',
+    signo: 'Positivo: Carlos le debe a Sofía. Negativo: Sofía le debe a Carlos.',
+  },
   diasRestantes: (n: number) => ` · ${plural(n, 'día', 'días')} para fin de mes`,
   pasados: 'Pasados del presupuesto:',
   pendientes: 'Pendientes del mes',
@@ -80,17 +106,20 @@ export const t = {
   sinDeudas: 'No hay deudas registradas. Agréguenlas en Ajustes → Deudas.',
 
   // Gastos
-  filtros: {
-    mios: 'Míos + casa',
-    casa: 'Casa e imprevistos',
-    otro: (p: Persona) => `De ${NOMBRE[p]}`,
-    todos: 'Todos',
-  },
+  presupuestosMes: 'Presupuestos del mes',
+  losDos: 'Los dos',
+  fijosDeP: (p: Persona) => `Fijos + libre de ${NOMBRE[p]}`,
+  pago: (p: Persona, yo: Persona) => (p === yo ? 'pagaste tú' : `pagó ${NOMBRE[p]}`),
+  paraLinea: (para: Para) => (para === 'casa' ? 'Casa' : para === 'dos' ? 'Los dos' : `Para ${NOMBRE[para]}`),
+  seReparte: 'se reparte',
+  sinCategoria: 'Sin categoría',
+  pagoEntre: (de: Persona, a: Persona) => `${NOMBRE[de]} le pagó a ${NOMBRE[a]}`,
+  anotoOtro: (p: Persona) => `Lo anotó ${NOMBRE[p]}`,
   nGastos: (n: number) => plural(n, 'movimiento', 'movimientos'),
   sinGastos: 'No hay movimientos aquí este mes',
   sinGastosSub: 'Lo que anoten aparecerá agrupado por día.',
   anotarUno: 'Anotar un gasto',
-  tocaParaEditar: 'Toca uno tuyo para editarlo o borrarlo.',
+  tocaParaEditar: 'Toca uno que anotaste tú para editarlo o borrarlo.',
   tu: 'tú',
 
   // Movimiento
@@ -99,15 +128,36 @@ export const t = {
     aporte: 'Nuevo aporte',
     retiro: 'Retiro de un fondo',
     pago_deuda: 'Pago de deuda',
+    saldo: 'Saldar cuentas',
   },
   editar: {
     gasto: 'Editar gasto',
     aporte: 'Editar aporte',
     retiro: 'Editar retiro',
     pago_deuda: 'Editar pago',
+    saldo: 'Editar pago entre los dos',
   },
-  tipos: { gasto: 'Gasto', aporte: 'Aporte', retiro: 'Retiro', pago_deuda: 'Deuda' },
+  tipos: {
+    gasto: 'Gasto',
+    aporte: 'Aporte',
+    retiro: 'Retiro',
+    pago_deuda: 'Deuda',
+    saldo: 'Pago entre los dos',
+  },
   monedas: { USD: 'Dólares', VES: 'Bolívares', USD_BCV: '$ a BCV' },
+  monedaCorta: { USD: '$', VES: 'Bs', USD_BCV: '$ BCV' },
+  quienPago: '¿Quién pagó?',
+  paraQuien: '¿Para quién?',
+  categoriaOpcional: 'Categoría (opcional)',
+  agregarNota: 'Nota',
+  noEsGasto: '¿No es un gasto?',
+  esGasto: 'Es un gasto',
+  paraOpciones: (p: Persona) => NOMBRE[p],
+  saldarAyuda: (de: Persona, a: Persona) =>
+    `${NOMBRE[de]} le paga a ${NOMBRE[a]}. Puedes bajar el monto si es un pago parcial; lo que falte pasa al mes siguiente.`,
+  rentaHint: 'La renta la paga Carlos. Si la pagó Sofía, anótala "Para Carlos" y Carlos le debe el total.',
+  extraHint: 'Cuenta como extra de la casa: se reparte según el sueldo.',
+  pagoMismo: 'Quien paga y quien recibe tienen que ser distintos.',
   monedaAyuda: {
     USD: 'Pagado en dólares (Zelle, tarjeta, efectivo).',
     VES: 'Pagado en bolívares.',

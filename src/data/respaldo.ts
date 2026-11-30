@@ -1,4 +1,5 @@
 /** Validates a backup file before anything is written, so a wrong file cannot overwrite data. */
+import type { Movimiento } from '../core/model';
 import type { Respaldo } from './repo';
 
 export class RespaldoInvalido extends Error {}
@@ -29,7 +30,7 @@ export function validarRespaldo(raw: unknown): Respaldo {
     'categorias',
     (x) =>
       typeof x.id === 'string' &&
-      ['casa', 'imprevisto', 'personal'].includes(x.grupo as string) &&
+      ['casa', 'imprevisto', 'dos', 'personal'].includes(x.grupo as string) &&
       esTexto(x.nombre, 40),
   );
   lista(d, 'metas', (x) => typeof x.id === 'string' && esTexto(x.nombre, 40) && esCents(x.saldoInicialCents));
@@ -59,7 +60,11 @@ export function validarRespaldo(raw: unknown): Respaldo {
       typeof x.id === 'string' &&
       esFecha(x.fecha) &&
       esPersona(x.persona) &&
-      ['gasto', 'aporte', 'retiro', 'pago_deuda'].includes(x.tipo as string) &&
+      ['gasto', 'aporte', 'retiro', 'pago_deuda', 'saldo'].includes(x.tipo as string) &&
+      (x.para === undefined ||
+        x.para === null ||
+        ['casa', 'dos', 'carlos', 'sofia'].includes(x.para as string)) &&
+      (x.anotadoPor === undefined || esPersona(x.anotadoPor)) &&
       ['USD', 'VES', 'USD_BCV'].includes(x.moneda as string) &&
       esCents(x.montoCents) &&
       (x.montoCents as number) > 0 &&
@@ -73,5 +78,20 @@ export function validarRespaldo(raw: unknown): Respaldo {
   );
   if (!esObj(d.tasasManual)) throw new RespaldoInvalido('Faltan las tasas corregidas.');
   if (typeof d.notas !== 'string') throw new RespaldoInvalido('Faltan las notas.');
-  return raw as unknown as Respaldo;
+  return {
+    ...(raw as unknown as Respaldo),
+    datos: normalizarMovs(raw.datos as unknown as Respaldo['datos']),
+  };
+}
+
+/** Copies made before "Cuentas entre los dos" have no `para` / `anotadoPor`: whoever paid wrote it down. */
+export function normalizarMovs<T extends { movimientos: Movimiento[] }>(d: T): T {
+  return {
+    ...d,
+    movimientos: d.movimientos.map((m) => ({
+      ...m,
+      para: m.para ?? null,
+      anotadoPor: m.anotadoPor ?? m.persona,
+    })),
+  };
 }

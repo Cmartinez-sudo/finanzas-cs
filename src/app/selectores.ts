@@ -1,6 +1,7 @@
 /** Derived data the views share. Pure functions over Datos. */
 import { mesDe, type Categoria, type Movimiento, type Persona, type Plan } from '../core/model';
 import { categoriasDe, planDelMes } from '../core/plan';
+import { paraDe } from '../core/cuentas';
 import type { Datos } from '../data/repo';
 import { NOMBRE } from '../strings';
 
@@ -8,7 +9,7 @@ export const plan = (d: Datos, mes: string): Plan | null => planDelMes(d.planes,
 
 const porOrden = <T extends { orden: number }>(xs: T[]) => [...xs].sort((a, b) => a.orden - b.orden);
 
-export const catsGrupo = (d: Datos, g: 'casa' | 'imprevisto'): Categoria[] =>
+export const catsGrupo = (d: Datos, g: 'casa' | 'imprevisto' | 'dos'): Categoria[] =>
   porOrden(d.categorias.filter((c) => c.grupo === g && !c.archivada));
 export const catsPersona = (d: Datos, p: Persona): Categoria[] => porOrden(categoriasDe(d.categorias, p));
 export const metasActivas = (d: Datos) => porOrden(d.metas.filter((m) => !m.archivada));
@@ -34,14 +35,38 @@ export function destino(
 ): { nombre: string; grupo: string; k: string; icono: string } {
   if (m.tipo === 'gasto') {
     const c = d.categorias.find((x) => x.id === m.categoriaId);
-    const g = c?.grupo ?? 'casa';
-    const k = g === 'personal' ? (c?.persona ?? m.persona) : g;
-    const grupo = g === 'personal' ? NOMBRE[c?.persona ?? m.persona] : g === 'casa' ? 'Casa' : 'Imprevisto';
+    const para = paraDe(m, d.categorias);
+    const k = c?.grupo === 'imprevisto' ? 'imprevisto' : para;
+    const grupo =
+      para === 'casa'
+        ? c?.grupo === 'imprevisto'
+          ? 'Imprevisto'
+          : 'Casa'
+        : para === 'dos'
+          ? 'Los dos'
+          : `Para ${NOMBRE[para]}`;
     return {
-      nombre: c?.nombre ?? 'Gasto',
+      nombre: c?.nombre ?? 'Sin categoría',
       grupo,
       k,
-      icono: g === 'personal' ? 'persona' : g === 'casa' ? 'casa' : 'imprevisto',
+      icono:
+        para === 'casa'
+          ? c?.grupo === 'imprevisto'
+            ? 'imprevisto'
+            : 'casa'
+          : para === 'dos'
+            ? 'dos'
+            : 'persona',
+    };
+  }
+  if (m.tipo === 'saldo') {
+    const a =
+      m.para === 'carlos' || m.para === 'sofia' ? m.para : m.persona === 'carlos' ? 'sofia' : 'carlos';
+    return {
+      nombre: `${NOMBRE[m.persona]} → ${NOMBRE[a]}`,
+      grupo: 'Pago entre los dos',
+      k: 'dos',
+      icono: 'intercambio',
     };
   }
   if (m.tipo === 'pago_deuda') {
