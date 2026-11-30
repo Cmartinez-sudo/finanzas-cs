@@ -103,7 +103,7 @@ onClick('cambiar-persona', () => {
   if (r instanceof DemoRepo) {
     const p = otra(get().persona);
     r.elegirPersona(p);
-    set({ persona: p, verPersona: p });
+    set({ persona: p });
   } else {
     // With an account the person comes from the login; offer to switch account instead.
     irTab('ajustes');

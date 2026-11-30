@@ -1,24 +1,22 @@
 /** Resumen: all charts with view (together / each), period, comparison and stage filters. */
-import { ingresosVsGastos, type Base, type Vista } from '../core/agregados';
+import type { Base, Vista } from '../core/agregados';
 import {
   etiquetaPeriodo,
   mesActual,
-  mesCorto,
   mesLargo,
   moverPeriodo,
-  nombreMes,
   rangoMeses,
   rangoPeriodo,
   sumarMeses,
   type Periodo,
 } from '../core/fechas';
-import { fmtUSD } from '../core/money';
-import { primerMes } from '../app/selectores';
+import { fmtUSD, sumCents } from '../core/money';
+import { aportesPlan, partesCasa, presupuestoPersonal, sobrante } from '../core/plan';
+import { plan as planDe, primerMes } from '../app/selectores';
 import { get, set, type Estado } from '../app/store';
 import type { Datos } from '../data/repo';
 import { onChange, onClick } from '../ui/eventos';
 import { haptic } from '../ui/feedback';
-import { tarjetaGrafico } from '../ui/grafico';
 import { html, type Html } from '../ui/html';
 import { icon } from '../ui/icons';
 import { NOMBRE, t, tg } from '../strings';
@@ -54,69 +52,29 @@ export function rangos(
   return { tendencia, corte, previo };
 }
 
-/** Inicio card: this month's leftover with a sparkline of the last six months. */
-export function tarjetaSobrante(d: Datos, e: Estado): Html {
-  const hoy = mesActual();
-  const fin = e.mes > hoy ? hoy : e.mes;
-  const datos = ingresosVsGastos(base(d), sumarMeses(fin, -5), fin, e.verPersona, hoy);
-  const ultimo = datos.at(-1);
-  if (!ultimo || !datos.some((x) => x.ingreso)) return html``;
-  const juntos = false;
-  const conclusion =
-    ultimo.sobrante >= 0
-      ? tg.sobro(juntos, nombreMes(ultimo.mes), ultimo.sobrante, ultimo.parcial)
-      : tg.falto(juntos, nombreMes(ultimo.mes), -ultimo.sobrante);
-  const filas = datos.map((x) => ({
-    m: mesCorto(x.mes),
-    v: x.sobrante / 100,
-    parcial: x.parcial,
-    mes: x.mes,
-    c: x.sobrante,
-  }));
-  const tarjeta = tarjetaGrafico({
-    id: 'sob',
-    titulo: e.verPersona === e.persona ? 'Tu sobrante' : `Sobrante de ${NOMBRE[e.verPersona]}`,
-    conclusion,
-    nota: 'Ingreso menos gastos (tu parte de la casa incluida) y aportes',
-    dibujar: (P, ancho, c) =>
-      P.plot({
-        width: ancho,
-        height: 110,
-        marginLeft: 0,
-        marginRight: 0,
-        marginBottom: 22,
-        style: { color: c['label-2'] as string, fontSize: '11px' },
-        x: { domain: filas.map((f) => f.m), label: null, tickSize: 0, padding: 0.35 },
-        y: { axis: null },
-        marks: [
-          P.barY(filas, {
-            x: 'm',
-            y: 'v',
-            fill: (f: { v: number }) => (f.v < 0 ? c.bad : c.sobrante),
-            fillOpacity: (f: { parcial: boolean }) => (f.parcial ? 0.5 : 1),
-            rx: 3,
-          }),
-          P.ruleY([0], { stroke: c.separator }),
-        ],
-      }),
-    scrub: {
-      escala: 'x',
-      puntos: filas.map((f) => ({ x: f.m, texto: `${mesLargo(f.mes)}: ${fmtUSD(f.c, 'whole')}` })),
-    },
-    tabla: {
-      cols: ['Mes', 'Sobrante'],
-      filas: datos.map((x) => [mesLargo(x.mes), fmtUSD(x.sobrante, 'whole')]),
-    },
-    extra: html`<button
-      class="btn small secondary"
-      data-on="ir-tab"
-      data-tab="resumen"
-      style="margin-top:10px"
-    >
-      ${icon('resumen')} Ver resumen completo
-    </button>`,
-  });
-  return tarjeta;
+/** How a person's income is split by the plan of a month (moved here from Inicio). */
+function comoSeReparte(d: Datos, e: Estado): Html {
+  const mes = e.resumen.ancla > mesActual() ? mesActual() : e.resumen.ancla;
+  const plan = planDe(d, mes);
+  if (!plan) return html``;
+  const p = e.persona;
+  const pres = presupuestoPersonal(plan, d.categorias, p);
+  const aportes = sumCents(Object.values(aportesPlan(plan, p)));
+  return html`<details class="card disclosure" style="padding-block:4px">
+    <summary>${t.comoSeReparte(true, p)} · ${mesLargo(mes)}</summary>
+    <dl class="dl" style="padding-bottom:12px">
+      <dt>${t.ingreso}</dt>
+      <dd>${fmtUSD(plan.ingresos[p], 'whole')}</dd>
+      <dt>${t.parteCasa}</dt>
+      <dd>−${fmtUSD(partesCasa(plan, d.categorias)[p], 'whole')}</dd>
+      <dt>${t.fijosLibre}</dt>
+      <dd>−${fmtUSD(pres, 'whole')}</dd>
+      <dt>${t.aportesMes}</dt>
+      <dd>−${fmtUSD(aportes, 'whole')}</dd>
+      <dt class="total">${t.sobrantePlan}</dt>
+      <dd class="total">${fmtUSD(sobrante(plan, d.categorias, p), 'whole')}</dd>
+    </dl>
+  </details>`;
 }
 
 export function vistaResumen(e: Estado): Html {
@@ -202,6 +160,7 @@ export function vistaResumen(e: Estado): Html {
           ${grafico4(b, tendencia[0], tendencia[1], r.vista, { etapa: r.etapa })}
         </div>
       </div>
+      ${comoSeReparte(d, e)}
       <p class="t-foot muted" style="margin:0 4px">
         Todo en dólar real: lo pagado en bolívares vale lo que costó en dólares a tasa Binance del día.
       </p>

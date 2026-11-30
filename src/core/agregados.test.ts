@@ -19,6 +19,8 @@ const mov = (o: Partial<Movimiento>): Movimiento => ({
   fecha: '2026-10-10',
   tipo: 'gasto',
   persona: 'carlos',
+  para: null,
+  anotadoPor: 'carlos',
   categoriaId: null,
   metaId: null,
   deudaId: null,

@@ -1,6 +1,7 @@
 // Screenshots of every screen in light and dark mode, using the demo data.
 // Usage: npm run build && node scripts/capturas.mjs [outDir]
 // Fails if the page logs any console error.
+// The clock is set to mid-December 2026 so the demo shows "Cuentas entre los dos" (they start that month).
 import { chromium, devices } from 'playwright';
 import { preview } from 'vite';
 import { mkdirSync } from 'node:fs';
@@ -24,7 +25,21 @@ const PANTALLAS = [
     async (p) => {
       await p.click('[data-on="anotar"]');
       await p.fill('#mv-monto', '40');
-      await p.click('#mv-moneda [data-v="USD_BCV"]');
+      await p.selectOption('#mv-moneda', 'USD_BCV');
+    },
+  ],
+  [
+    'saldar',
+    async (p) => {
+      await p.click('[data-on="ir-tab"][data-tab="inicio"]');
+      await p.click('[data-on="saldar"]');
+    },
+  ],
+  [
+    'inicio-noviembre',
+    async (p) => {
+      await p.click('[data-on="ir-tab"][data-tab="inicio"]');
+      await p.click('[data-on="mes"][data-k="-1"]');
     },
   ],
   [
@@ -43,12 +58,13 @@ for (const [nombreDisp, disp] of [
 ]) {
   for (const scheme of ['light', 'dark']) {
     const ctx = await browser.newContext({ ...disp, colorScheme: scheme, locale: 'es-VE' });
+    await ctx.clock.setFixedTime(new Date('2026-12-18T10:00:00'));
     const page = await ctx.newPage();
     page.on('console', (m) => m.type() === 'error' && errores.push(`${nombreDisp}/${scheme}: ${m.text()}`));
     page.on('pageerror', (e) => errores.push(`${nombreDisp}/${scheme}: ${e.message}`));
     for (const [nombre, ir] of PANTALLAS) {
       if (solo && !solo.includes(nombre)) continue;
-      if (nombreDisp === 'ipad' && ['anotar', 'convertir'].includes(nombre)) continue;
+      if (nombreDisp === 'ipad' && ['anotar', 'convertir', 'saldar'].includes(nombre)) continue;
       await page.goto(url);
       await page.waitForSelector('.tabbar');
       await page.waitForFunction(() => !document.querySelector('[aria-busy="true"]'));
@@ -67,7 +83,7 @@ for (const [nombreDisp, disp] of [
       }
       await page.screenshot({
         path: `${out}/${nombreDisp}-${nombre}-${scheme}.png`,
-        fullPage: !['anotar', 'convertir'].includes(nombre),
+        fullPage: !['anotar', 'convertir', 'saldar'].includes(nombre),
       });
     }
     await ctx.close();

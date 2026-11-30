@@ -5,7 +5,6 @@ import type { Persona } from '../core/model';
 import type { Datos, Repo } from '../data/repo';
 
 export type Tab = 'inicio' | 'gastos' | 'resumen' | 'fondos' | 'ajustes';
-export type Filtro = 'mios' | 'casa' | 'otro' | 'todos';
 export type Vista = 'juntos' | Persona;
 
 export interface Estado {
@@ -16,8 +15,6 @@ export interface Estado {
   tab: Tab;
   /** Sub-page inside Ajustes, e.g. 'plan', 'categorias'. */
   pagina: string | null;
-  verPersona: Persona;
-  filtro: Filtro;
   resumen: { vista: Vista; periodo: Periodo; ancla: string; comparar: boolean; etapa: string | null };
 }
 
@@ -46,8 +43,6 @@ let estado: Estado = {
   mes: mesActual(),
   tab: tabGuardada && TABS.includes(tabGuardada) ? tabGuardada : 'inicio',
   pagina: null,
-  verPersona: 'carlos',
-  filtro: 'mios',
   resumen: { vista: 'juntos', periodo: 'mes', ancla: mesActual(), comparar: false, etapa: null },
 };
 

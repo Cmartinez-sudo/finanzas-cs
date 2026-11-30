@@ -79,6 +79,8 @@ const aMovimiento = (r: Row): Movimiento => ({
   fecha: String(r.fecha),
   tipo: r.tipo as Movimiento['tipo'],
   persona: r.persona as Persona,
+  para: (r.para as Movimiento['para']) ?? null,
+  anotadoPor: ((r.anotado_por as Persona | null) ?? r.persona) as Persona,
   categoriaId: (r.categoria_id as string | null) ?? null,
   metaId: (r.meta_id as string | null) ?? null,
   deudaId: (r.deuda_id as string | null) ?? null,
@@ -99,6 +101,8 @@ const deMovimiento = (m: Movimiento): Row => ({
   fecha: m.fecha,
   tipo: m.tipo,
   persona: m.persona,
+  para: m.para,
+  anotado_por: m.anotadoPor,
   categoria_id: m.categoriaId,
   meta_id: m.metaId,
   deuda_id: m.deudaId,
@@ -267,7 +271,7 @@ export class SupabaseRepo implements Repo {
     };
   }
 
-  /** Restores a validated backup. Movements and checklist rows of the other person are skipped by RLS. */
+  /** Restores a validated backup. Movements the other person wrote down and their checklist are skipped (RLS). */
   async importar(r: Respaldo) {
     const d = r.datos;
     const up = async (t: string, rows: Row[]) => {
@@ -279,8 +283,7 @@ export class SupabaseRepo implements Repo {
     await up('planes', d.planes.map(dePlan));
     await up('etapas', d.etapas as unknown as Row[]);
     await this.guardarNotas(d.notas);
-    const mias = <T extends { persona: Persona }>(xs: T[]) => xs.filter((x) => x.persona === this.persona);
-    await up('movimientos', mias(d.movimientos).map(deMovimiento));
-    await up('aportes_mes', mias(d.aportes).map(deAporte));
+    await up('movimientos', d.movimientos.filter((x) => x.anotadoPor === this.persona).map(deMovimiento));
+    await up('aportes_mes', d.aportes.filter((x) => x.persona === this.persona).map(deAporte));
   }
 }

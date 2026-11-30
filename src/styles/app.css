@@ -28,6 +28,7 @@
   /* Chart series: distinguishable in color-vision deficiency, each also has a pattern or marker */
   --c-casa: #0e6a55;
   --c-imprevisto: #b06a00;
+  --c-dos: #7a4fb3;
   --c-carlos: #3550c8;
   --c-sofia: #b23a5e;
   --c-ingreso: #6d6d75;
@@ -74,6 +75,7 @@
     --shadow: none;
     --c-casa: #3fbf98;
     --c-imprevisto: #f2b84b;
+    --c-dos: #c3a3f0;
     --c-carlos: #8ea0ff;
     --c-sofia: #f390ae;
     --c-ingreso: #8e8e93;
@@ -111,6 +113,7 @@
   --shadow: none;
   --c-casa: #3fbf98;
   --c-imprevisto: #f2b84b;
+  --c-dos: #c3a3f0;
   --c-carlos: #8ea0ff;
   --c-sofia: #f390ae;
   --c-ingreso: #8e8e93;
@@ -597,6 +600,9 @@ a.cell:active {
 .k-imprevisto {
   --k: var(--c-imprevisto);
 }
+.k-dos {
+  --k: var(--c-dos);
+}
 .k-carlos {
   --k: var(--c-carlos);
 }
@@ -708,6 +714,13 @@ a.cell:active {
 .hero p {
   font-size: 0.9375rem;
   opacity: 0.92;
+}
+.hero .saldar {
+  margin-top: 14px;
+  min-height: var(--tap);
+  min-width: 9em;
+  background: var(--on-accent);
+  color: var(--accent);
 }
 .hero.neg .big::after {
   content: ' · pasado';
@@ -1188,6 +1201,21 @@ dialog.sheet::backdrop {
   font-weight: 600;
   color: var(--label-2);
 }
+.amount-field select.cur {
+  appearance: none;
+  -webkit-appearance: none;
+  align-self: center;
+  border: 0;
+  border-radius: 10px;
+  background: var(--fill);
+  font: inherit;
+  font-size: 1.15rem;
+  font-weight: 600;
+  color: var(--label-2);
+  min-height: 44px;
+  padding: 0 12px;
+  text-align: center;
+}
 .amount-field input {
   border: 0;
   background: none;
@@ -1442,4 +1470,13 @@ textarea.text-input {
     transition-duration: 0.001ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* Sections of the entry sheet that have nothing to show this time (e.g. no category in "Saldar") */
+#mv-modo:empty,
+#mv-quien:empty,
+#mv-para:empty,
+#mv-destino:empty,
+#mv-otros:empty {
+  display: none;
 }

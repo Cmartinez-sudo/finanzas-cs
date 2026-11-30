@@ -113,6 +113,8 @@ const mov = (o: Partial<Movimiento>): Movimiento => ({
   fecha: '2026-11-10',
   tipo: 'gasto',
   persona: 'carlos',
+  para: null,
+  anotadoPor: 'carlos',
   categoriaId: null,
   metaId: null,
   deudaId: null,
@@ -154,6 +156,11 @@ describe('checklist', () => {
     expect(
       checklistDe(PLAN, CATEGORIAS, [], '2026-11', 'sofia', DEUDAS).some((i) => i.tipo === 'ajuste'),
     ).toBe(false);
+  });
+  it('drops the house transfer from December 2026, when "Cuentas entre los dos" starts', () => {
+    const items = checklistDe(PLAN, CATEGORIAS, [], '2026-12', 'carlos', DEUDAS);
+    expect(items.some((i) => i.tipo === 'ajuste')).toBe(false);
+    expect(items).toHaveLength(4);
   });
 });
 

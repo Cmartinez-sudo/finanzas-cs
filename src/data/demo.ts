@@ -5,11 +5,21 @@
 import { costoReal, tasasDelDia, type Historial, type Moneda } from '../core/fx';
 import { CATEGORIAS, METAS, PLAN } from '../core/fixtures';
 import { roundHalfAway } from '../core/money';
-import { mesDe, type AporteMes, type Deuda, type Movimiento, type Persona, type Plan } from '../core/model';
+import {
+  INICIO_CUENTAS,
+  mesDe,
+  type AporteMes,
+  type Deuda,
+  type Movimiento,
+  type Para,
+  type Persona,
+  type Plan,
+} from '../core/model';
 import { aportesPlan, ajusteCasa, planDelMes } from '../core/plan';
 import type { Datos, Repo, Respaldo } from './repo';
+import { normalizarMovs } from './respaldo';
 
-const CLAVE = 'finanzas-demo-v1';
+const CLAVE = 'finanzas-demo-v2';
 const CLAVE_PERSONA = 'finanzas-demo-persona';
 
 function mulberry32(seed: number) {
@@ -104,6 +114,8 @@ export function generarDemo(hoy = new Date()): Omit<Datos, 'tasaHoy'> & { tasasM
     fecha: string;
     tipo: Movimiento['tipo'];
     persona: Persona;
+    para?: Para;
+    anotadoPor?: Persona;
     categoriaId?: string;
     metaId?: string;
     deudaId?: string;
@@ -120,6 +132,8 @@ export function generarDemo(hoy = new Date()): Omit<Datos, 'tasaHoy'> & { tasasM
       fecha: o.fecha,
       tipo: o.tipo,
       persona: o.persona,
+      para: o.para ?? null,
+      anotadoPor: o.anotadoPor ?? o.persona,
       categoriaId: o.categoriaId ?? null,
       metaId: o.metaId ?? null,
       deudaId: o.deudaId ?? null,
@@ -144,11 +158,14 @@ export function generarDemo(hoy = new Date()): Omit<Datos, 'tasaHoy'> & { tasasM
     const ultimoDia = esActual ? hoy.getDate() : diasMes;
     const plan = planDelMes(planes, mes) as Plan;
     const fechaDia = (d: number) => `${mes}-${pad(Math.min(d, ultimoDia))}`;
+    const cuentas = mes >= INICIO_CUENTAS;
 
     for (const c of CATEGORIAS) {
       const pres = plan.presupuesto[c.id] ?? 0;
       if (!pres) continue;
       const persona: Persona = c.persona ?? (c.id === 'renta' ? 'carlos' : 'sofia');
+      // From December on each expense says who it is for: the house, or the person.
+      const para: Para | undefined = cuentas ? (c.persona ?? 'casa') : undefined;
       const [a, b] = veces[c.id] ?? [1, 1];
       const k = a + Math.floor(rnd() * (b - a + 1));
       const fijo = ['renta', 'internet', 'c-gym', 's-gym', 'c-seguro', 's-seguro'].includes(c.id);
@@ -162,6 +179,7 @@ export function generarDemo(hoy = new Date()): Omit<Datos, 'tasaHoy'> & { tasasM
           fecha: fechaDia(dia),
           tipo: 'gasto',
           persona,
+          para,
           categoriaId: c.id,
           usdCents: Math.max(100, roundHalfAway(total / k)),
           moneda,
@@ -179,14 +197,29 @@ export function generarDemo(hoy = new Date()): Omit<Datos, 'tasaHoy'> & { tasasM
       }
     }
     const aj = ajusteCasa(plan, CATEGORIAS);
-    aportes.push({
-      mes,
-      persona: aj.de,
-      clave: 'ajuste-casa',
-      montoCents: aj.montoCents,
-      hecho: !esActual,
-      tasaCompra: null,
-    });
+    if (!cuentas)
+      aportes.push({
+        mes,
+        persona: aj.de,
+        clave: 'ajuste-casa',
+        montoCents: aj.montoCents,
+        hecho: !esActual,
+        tasaCompra: null,
+      });
+
+    // Examples of "Cuentas entre los dos": house extras, things for both, paying for the other.
+    if (cuentas) {
+      const ej: Array<[number, Persona, Para, string | undefined, number, string]> = [
+        [3, 'carlos', 'casa', 'imprevisto', 4_500, 'Ferretería'],
+        [5, 'carlos', 'dos', 'dos-salidas', 6_000, 'Cena'],
+        [8, 'sofia', 'dos', 'dos-regalos', 3_500, 'Regalo para mamá'],
+        [11, 'carlos', 'sofia', 's-belleza', 4_000, 'Peluquería'],
+        [14, 'sofia', 'carlos', undefined, 1_800, 'Café'],
+      ];
+      for (const [dia, persona, para, categoriaId, usdCents, nota] of ej)
+        if (dia <= ultimoDia)
+          agregar({ fecha: fechaDia(dia), tipo: 'gasto', persona, para, categoriaId, usdCents, nota });
+    }
 
     if (mes === '2026-07')
       agregar({
@@ -283,7 +316,7 @@ export class DemoRepo implements Repo {
     const ultimo = Object.keys(this.d.historial).sort().at(-1);
     const t = ultimo ? tasasDelDia(this.d.historial, ultimo) : null;
     return structuredClone({
-      ...this.d,
+      ...normalizarMovs(this.d),
       tasaHoy: t ? { ...t, fuente: 'Datos de ejemplo', manual: false } : null,
     });
   }
@@ -352,7 +385,10 @@ export class DemoRepo implements Repo {
     return { version: 3, exportado: new Date().toISOString(), datos };
   }
   async importar(r: Respaldo) {
-    this.d = { ...structuredClone(r.datos), historial: { ...this.d.historial, ...r.datos.tasasManual } };
+    this.d = {
+      ...normalizarMovs(structuredClone(r.datos)),
+      historial: { ...this.d.historial, ...r.datos.tasasManual },
+    };
     this.guardar();
   }
 }
