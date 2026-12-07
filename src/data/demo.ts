@@ -2,7 +2,8 @@
  * Demo mode: made-up data generated deterministically from a seed, kept in this browser only.
  * Used when Supabase is not configured, for development and for the screenshots.
  */
-import { costoReal, tasasDelDia, type Historial, type Moneda } from '../core/fx';
+import { borrarCategoria, borrarDeuda, borrarMeta, type DatosBorrables } from '../core/borrar';
+import { costoReal, tasasDelDia, type Historial, type Moneda, type TasasGuardadas } from '../core/fx';
 import { CATEGORIAS, METAS, PLAN } from '../core/fixtures';
 import { roundHalfAway } from '../core/money';
 import {
@@ -19,7 +20,7 @@ import { aportesPlan, ajusteCasa, planDelMes } from '../core/plan';
 import type { Datos, Repo, Respaldo } from './repo';
 import { normalizarMovs } from './respaldo';
 
-const CLAVE = 'finanzas-demo-v2';
+const CLAVE = 'finanzas-demo-v3';
 const CLAVE_PERSONA = 'finanzas-demo-persona';
 
 function mulberry32(seed: number) {
@@ -61,7 +62,7 @@ export function generarDemo(hoy = new Date()): Omit<Datos, 'tasaHoy'> & { tasasM
   const rnd = mulberry32(20260401);
   const inicio = new Date(2026, 3, 1);
 
-  const historial: Record<string, { bcv: number | null; binance: number | null }> = {};
+  const historial: Record<string, TasasGuardadas> = {};
   const dias = Math.max(0, Math.floor((hoy.getTime() - inicio.getTime()) / 864e5));
   for (let i = 0; i <= dias; i++) {
     const d = new Date(2026, 3, 1 + i);
@@ -71,6 +72,7 @@ export function generarDemo(hoy = new Date()): Omit<Datos, 'tasaHoy'> & { tasasM
     historial[isoDia(d)] = {
       bcv: finde ? null : Math.round(bcv * 100) / 100,
       binance: Math.round(bcv * brecha * 100) / 100,
+      euro: finde ? null : Math.round(bcv * 1.08 * 100) / 100,
     };
   }
 
@@ -109,6 +111,12 @@ export function generarDemo(hoy = new Date()): Omit<Datos, 'tasaHoy'> & { tasasM
     's-libre': ['Almuerzo', 'Regalo', 'Libro', ''],
     imprevisto: ['Plomero', 'Farmacia'],
   };
+  // Picked by position, not at random, so the random sequence (and the rest of the demo) stays the same.
+  const nombresFijos: Record<string, string[]> = {
+    mascota: ['Veterinaria', 'Comida del perro', ''],
+    limpieza: ['Jabón y cloro', ''],
+    'c-gasolina': ['Estación del Este', ''],
+  };
 
   const agregar = (o: {
     fecha: string;
@@ -125,7 +133,12 @@ export function generarDemo(hoy = new Date()): Omit<Datos, 'tasaHoy'> & { tasasM
   }) => {
     const t = tasasDelDia(historial, o.fecha);
     const moneda = o.moneda ?? 'USD';
-    const monto = moneda === 'VES' ? roundHalfAway(o.usdCents * (t.binance ?? 1)) : o.usdCents;
+    const monto =
+      moneda === 'VES'
+        ? roundHalfAway(o.usdCents * (t.binance ?? 1))
+        : moneda === 'EUR_BCV'
+          ? roundHalfAway((o.usdCents * (t.bcv ?? 1)) / (t.euro ?? 1))
+          : o.usdCents;
     const c = costoReal(moneda, monto, t);
     movimientos.push({
       id: `demo${++n}`,
@@ -173,7 +186,8 @@ export function generarDemo(hoy = new Date()): Omit<Datos, 'tasaHoy'> & { tasasM
       for (let i = 0; i < k; i++) {
         const dia = 1 + Math.floor(((i + rnd()) / k) * diasMes);
         if (dia > ultimoDia) continue;
-        const moneda: Moneda = enBs.has(c.id) ? (rnd() < 0.5 ? 'VES' : 'USD_BCV') : 'USD';
+        const r = enBs.has(c.id) ? rnd() : 1;
+        const moneda: Moneda = enBs.has(c.id) ? (r < 0.45 ? 'VES' : r < 0.85 ? 'USD_BCV' : 'EUR_BCV') : 'USD';
         const lista = notas[c.id];
         agregar({
           fecha: fechaDia(dia),
@@ -183,7 +197,9 @@ export function generarDemo(hoy = new Date()): Omit<Datos, 'tasaHoy'> & { tasasM
           categoriaId: c.id,
           usdCents: Math.max(100, roundHalfAway(total / k)),
           moneda,
-          nota: lista ? (lista[Math.floor(rnd() * lista.length)] ?? '') : '',
+          nota: lista
+            ? (lista[Math.floor(rnd() * lista.length)] ?? '')
+            : (nombresFijos[c.id]?.[i % (nombresFijos[c.id]?.length ?? 1)] ?? ''),
         });
       }
     }
@@ -211,6 +227,7 @@ export function generarDemo(hoy = new Date()): Omit<Datos, 'tasaHoy'> & { tasasM
     if (cuentas) {
       const ej: Array<[number, Persona, Para, string | undefined, number, string]> = [
         [3, 'carlos', 'casa', 'imprevisto', 4_500, 'Ferretería'],
+        [4, 'sofia', 'casa', 'imprevisto', 2_300, 'Farmatodo'],
         [5, 'carlos', 'dos', 'dos-salidas', 6_000, 'Cena'],
         [8, 'sofia', 'dos', 'dos-regalos', 3_500, 'Regalo para mamá'],
         [11, 'carlos', 'sofia', 's-belleza', 4_000, 'Peluquería'],
@@ -375,10 +392,25 @@ export class DemoRepo implements Repo {
     this.d.notas = notas;
     this.guardar();
   }
-  async guardarTasaManual(fecha: string, bcv: number, binance: number) {
-    this.d.tasasManual = { ...this.d.tasasManual, [fecha]: { bcv, binance } };
-    this.d.historial = { ...this.d.historial, [fecha]: { bcv, binance } };
+  async guardarTasaManual(fecha: string, bcv: number, binance: number, euro: number | null) {
+    const base = this.d.historial[fecha];
+    const t = { bcv, binance, euro: euro ?? base?.euro ?? null };
+    this.d.tasasManual = { ...this.d.tasasManual, [fecha]: { bcv, binance, euro } };
+    this.d.historial = { ...this.d.historial, [fecha]: t };
     this.guardar();
+  }
+  private aplicar(f: (d: DatosBorrables) => DatosBorrables) {
+    this.d = { ...this.d, ...f(this.d) };
+    this.guardar();
+  }
+  async borrarCategoria(id: string, destino: string | null) {
+    this.aplicar((d) => borrarCategoria(d, id, destino));
+  }
+  async borrarMeta(id: string, destino: string | null) {
+    this.aplicar((d) => borrarMeta(d, id, destino));
+  }
+  async borrarDeuda(id: string, destino: string | null) {
+    this.aplicar((d) => borrarDeuda(d, id, destino));
   }
   async exportar(): Promise<Respaldo> {
     const { historial: _h, ...datos } = structuredClone(this.d);

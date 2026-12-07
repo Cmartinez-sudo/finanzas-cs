@@ -1,4 +1,4 @@
-/** Dollar ↔ bolívar converter with today's BCV and Binance rates, and manual correction. */
+/** Dollar (or euro) ↔ bolívar converter with today's BCV, BCV euro and Binance rates, and manual correction. */
 import { hoy } from '../core/fechas';
 import { fmtBs, fmtTasa, fmtUSD, parseDecimal, roundHalfAway, toCents } from '../core/money';
 import { get, getRepo, recargar } from '../app/store';
@@ -49,6 +49,12 @@ function abrir() {
       </div>
       <div class="cell">
         <span class="grow"
+          ><span class="title">${t.tasaEuro}</span
+          ><span class="subtitle num">${fmtTasa(th?.euro)} Bs/€</span></span
+        ><b class="num t-title3" id="cv-eur">—</b>
+      </div>
+      <div class="cell">
+        <span class="grow"
           ><span class="title">${t.tasaBinance}</span
           ><span class="subtitle num">${fmtTasa(th?.binance)} Bs/$</span></span
         ><b class="num t-title3" id="cv-bin">—</b>
@@ -61,6 +67,12 @@ function abrir() {
         <label class="cell"
           ><span class="grow">BCV (Bs por $)</span
           ><input type="text" inputmode="decimal" id="fx-bcv" value="${th?.bcv ? fmtTasa(th.bcv) : ''}"
+        /></label>
+        <label class="cell"
+          ><span class="grow"
+            ><span class="title">BCV euro (Bs por €)</span
+            ><span class="subtitle">${t.euroOpcional}</span></span
+          ><input type="text" inputmode="decimal" id="fx-eur" value="${th?.euro ? fmtTasa(th.euro) : ''}"
         /></label>
         <label class="cell"
           ><span class="grow">Binance (Bs por $)</span
@@ -78,13 +90,15 @@ function abrir() {
     const q = <T extends HTMLElement>(s: string) => $<T>(s, dlg) as T;
     const calc = () => {
       const n = parseDecimal(q<HTMLInputElement>('#cv-monto').value) ?? 0;
-      const uno = (r: number | null | undefined) =>
+      const uno = (r: number | null | undefined, fmt = fmtUSD) =>
         !r
           ? t.sinTasa
           : haciaBs
             ? fmtBs(roundHalfAway(toCents(n) * r))
-            : fmtUSD(roundHalfAway(toCents(n) / r), 'exact');
+            : fmt(roundHalfAway(toCents(n) / r), 'exact');
       q('#cv-bcv').textContent = uno(th?.bcv);
+      // With the euro rate the amount is in euros (to bolívares) or gives euros (from bolívares).
+      q('#cv-eur').textContent = uno(th?.euro, (c) => fmtUSD(c, 'exact').replace('$', '€'));
       q('#cv-bin').textContent = uno(th?.binance);
     };
     dlg.addEventListener('input', calc);
@@ -99,14 +113,15 @@ function abrir() {
       if (id === 'fx-guardar') {
         const bcv = parseDecimal(q<HTMLInputElement>('#fx-bcv').value);
         const bin = parseDecimal(q<HTMLInputElement>('#fx-bin').value);
+        const eur = parseDecimal(q<HTMLInputElement>('#fx-eur').value);
         const err = q('#fx-err');
-        if (!bcv || bcv <= 0 || !bin || bin <= 0) {
+        if (!bcv || bcv <= 0 || !bin || bin <= 0 || (eur !== null && eur <= 0)) {
           err.textContent = t.escribeDosTasas;
           err.hidden = false;
           return;
         }
         try {
-          await getRepo().guardarTasaManual(hoy(), bcv, bin);
+          await getRepo().guardarTasaManual(hoy(), bcv, bin, eur);
           await recargar();
           dlg.close();
           toast(t.tasasGuardadas);

@@ -8,17 +8,27 @@ App para llevar los gastos, aportes, fondos y deudas de la pareja, con gráficos
 ## Cómo funciona el dinero
 
 - Todo se guarda en **centavos enteros**, nunca como decimales flotantes.
-- La unidad es el **dólar real**: lo que de verdad salió de sus dólares.
-  - Pagado en dólares → el monto tal cual.
-  - Pagado en bolívares → `Bs ÷ tasa Binance del día del pago` (o la tasa a la que compraron los Bs).
-  - Precio en "$ a BCV" → se pasa a Bs con la BCV del día y luego a dólar real con la Binance del día.
-- El costo se calcula y se **congela al guardar**; cambiar la tasa después no reescribe la historia.
+- La unidad es el **dólar real**: lo que de verdad salió de sus dólares. A los dos les pagan en dólares y
+  consiguen bolívares vendiendo USDT, así que los bolívares valen lo que costó comprarlos.
+- Al anotar, primero: **¿Cómo pagaste? Dólares | Bolívares**.
+  - **Dólares** (Zelle, tarjeta, efectivo) → el monto tal cual.
+  - **Bolívares** → dos preguntas:
+    1. **El precio estaba en**: `Bs` (se escriben los bolívares), `$ BCV` o `€ BCV` (se escribe el precio y se
+       pasa a bolívares con la tasa BCV del dólar o del euro de ese día).
+    2. **Compraste los Bs a**: `Binance` del día (por defecto) o `Mi tasa` (la tasa a la que de verdad los
+       compraste; arranca con la Binance del día).
+  - Dólar real = `bolívares ÷ tasa de compra`. La app lo muestra en una línea: _Pagaste Bs 9.350 → te costó $8,64_
+    (precio $10 a BCV 935, Bs comprados a 1.082).
+- El costo se calcula y se **congela al guardar**; cambiar la tasa después no reescribe la historia. Los gastos
+  viejos no cambian.
 - El plan es **versionado por mes**: editarlo cambia el mes actual en adelante; los meses pasados conservan el suyo.
+- **Borrar** una categoría, un fondo o una deuda pasa lo que tenía a otra del mismo tipo (o lo borra con ella):
+  los gastos conservan para quién eran, así que el saldo entre los dos no cambia. La renta no se puede borrar.
 
 ## Puesta en marcha
 
 1. **Base de datos.** Supabase → SQL Editor → pegar `supabase/migrations/001_esquema_v2.sql`,
-   cambiar `CORREO_CARLOS` y `CORREO_SOFIA` por los correos reales → Run.
+   cambiar `CORREO_CARLOS` y `CORREO_SOFIA` por los correos reales → Run. Después, en orden, `002_…` y `003_…`.
    (Opcional: después correr el archivo con el plan inicial, que se guarda fuera de este repo público.)
 2. **Usuarios.** Supabase → Authentication → crear los dos usuarios con contraseña y desactivar los registros nuevos.
 3. **Configuración.** Poner la Project URL y la anon key en `public/config.js`.
@@ -28,8 +38,8 @@ App para llevar los gastos, aportes, fondos y deudas de la pareja, con gráficos
 
 ## Tasas
 
-El workflow _Actualizar tasas_ corre dos veces al día, guarda `public/tasas.json` (la de hoy) y agrega el día a
-`public/tasas-historial.json`. Las correcciones a mano desde la app se guardan en Supabase y ganan para ese día.
+El workflow _Actualizar tasas_ corre dos veces al día, guarda `public/tasas.json` (la de hoy: BCV del dólar,
+BCV del euro y Binance) y agrega el día a `public/tasas-historial.json`. Las correcciones a mano desde la app se guardan en Supabase y ganan para ese día.
 
 ## Desarrollo
 

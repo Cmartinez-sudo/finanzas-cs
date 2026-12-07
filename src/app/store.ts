@@ -68,10 +68,34 @@ export function getRepo(): Repo {
   return repo;
 }
 
+/**
+ * Deletions waiting for their undo toast to go away. They are applied on top of every reload,
+ * so a change from the other person doesn't bring the item back to the screen meanwhile.
+ */
+const pendientes = new Map<string, (d: Datos) => Datos>();
+
+export function ocultarMientras(clave: string, f: (d: Datos) => Datos): void {
+  pendientes.set(clave, f);
+  const d = estado.datos;
+  if (d) set({ datos: f(d) });
+}
+export const soltarPendiente = (clave: string): void => void pendientes.delete(clave);
+
+function conPendientes(d: Datos): Datos {
+  for (const f of pendientes.values()) {
+    try {
+      d = f(d);
+    } catch {
+      /* the other person already changed it: show what is stored */
+    }
+  }
+  return d;
+}
+
 /** Reloads everything from storage and keeps the current screen. */
 export async function recargar(): Promise<void> {
   try {
-    set({ datos: await getRepo().cargar(), error: null });
+    set({ datos: conPendientes(await getRepo().cargar()), error: null });
   } catch (e) {
     console.error(e);
     const rls = /row-level security|42501|permission/i.test(

@@ -12,13 +12,21 @@ describe('combinarTasas', () => {
   };
   it('adds today to the history and shows it', () => {
     const r = combinarTasas(publicadas, {});
-    expect(r.historial['2026-11-23']).toEqual({ bcv: 919.82, binance: 1089.56 });
+    expect(r.historial['2026-11-23']).toEqual({ bcv: 919.82, binance: 1089.56, euro: null });
     expect(r.tasaHoy).toMatchObject({ fecha: '2026-11-23', manual: false, fuente: 'BCV; Binance' });
   });
   it('lets a manual correction win for its day', () => {
     const r = combinarTasas(publicadas, { '2026-11-23': { bcv: 920, binance: 1100 } });
-    expect(r.historial['2026-11-23']).toEqual({ bcv: 920, binance: 1100 });
+    expect(r.historial['2026-11-23']).toEqual({ bcv: 920, binance: 1100, euro: null });
     expect(r.tasaHoy).toMatchObject({ bcv: 920, manual: true });
+  });
+  it('keeps the automatic euro unless it was corrected by hand', () => {
+    const conEuro = { ...publicadas, hoy: { ...publicadas.hoy, euro: 1013.25 } };
+    expect(combinarTasas(conEuro, {}).tasaHoy?.euro).toBe(1013.25);
+    expect(combinarTasas(conEuro, { '2026-11-23': { bcv: 920, binance: 1100 } }).tasaHoy?.euro).toBe(1013.25);
+    expect(
+      combinarTasas(conEuro, { '2026-11-23': { bcv: 920, binance: 1100, euro: 1020 } }).tasaHoy?.euro,
+    ).toBe(1020);
   });
   it('handles no rates at all', () =>
     expect(combinarTasas({ hoy: null, historial: {} }, {}).tasaHoy).toBeNull());
@@ -68,6 +76,11 @@ describe('demo data in December 2026', () => {
   });
   it('makes a balance between the two', () =>
     expect(saldoHasta(d.planes, d.categorias, d.movimientos, '2026-12').total).not.toBe(0));
+  it('has prices in euros at BCV, and backups with them load', () => {
+    const { historial: _h, ...datos } = d;
+    expect(d.movimientos.some((m) => m.moneda === 'EUR_BCV' && m.tasaBcv !== null)).toBe(true);
+    expect(() => validarRespaldo({ version: 3, exportado: '', datos })).not.toThrow();
+  });
   it('older backups without "para" or "anotadoPor" still load', () => {
     const { historial: _h, ...datos } = generarDemo(new Date(2026, 4, 2));
     const viejos = datos.movimientos.map(({ para: _p, anotadoPor: _a, ...m }) => m);

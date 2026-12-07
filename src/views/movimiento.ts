@@ -5,9 +5,9 @@
  * this same sheet as a payment between the two. The cost is valued in real dollars with the rates
  * of the movement's date and frozen on save.
  */
-import { costoReal, TasaFaltante, tasasDelDia, type Moneda } from '../core/fx';
+import { costoReal, PRECIOS, TasaFaltante, tasasDelDia, type Moneda, type Precio } from '../core/fx';
 import { diaCorto, hoy, haceDias, mesActual, mesLargo } from '../core/fechas';
-import { centsToInput, fmtTasa, fmtUSD, parseDecimal, parseMonto, type Cents } from '../core/money';
+import { centsToInput, fmtBs, fmtTasa, fmtUSD, parseDecimal, parseMonto, type Cents } from '../core/money';
 import {
   INICIO_CUENTAS,
   PERSONAS,
@@ -39,8 +39,8 @@ interface Form {
   /** Category (optional, expense), goal or debt. */
   destino: string | null;
   fecha: string;
-  otraTasa: boolean;
-  conNota: boolean;
+  /** Bolívares bought at their own rate instead of Binance of the day. */
+  miTasa: boolean;
 }
 
 /** Opens the sheet as "Saldar": a payment from `de` to the other one, amount prefilled. */
@@ -60,6 +60,13 @@ const leer = (k: string) => {
 let f: Form;
 let dlg: HTMLDialogElement | null = null;
 
+const esPrecio = (x: string | null): x is Precio => (PRECIOS as readonly string[]).includes(x ?? '');
+/** How the last price in bolívares was quoted, to start there next time. */
+const ultimoPrecio = (): Precio => {
+  const p = leer('precio') ?? leer('moneda');
+  return esPrecio(p) ? p : 'VES';
+};
+
 const PARAS: Para[] = ['casa', 'dos', 'carlos', 'sofia'];
 
 export function abrirMovimiento(id: string | null, saldar?: Saldar): void {
@@ -78,44 +85,35 @@ export function abrirMovimiento(id: string | null, saldar?: Saldar): void {
     para,
     destino: m ? (m.categoriaId ?? m.metaId ?? m.deudaId) : tipo === 'gasto' ? leer(`cat-${para}`) : null,
     fecha: m?.fecha ?? (saldar || e.mes === mesActual() ? hoy() : `${e.mes}-01`),
-    otraTasa: m?.tasaManual ?? false,
-    conNota: Boolean(m?.nota),
+    miTasa: m?.tasaManual ?? false,
   };
   const monto = m ? centsToInput(m.montoCents) : saldar ? centsToInput(saldar.montoCents) : '';
 
+  const esGasto = tipo === 'gasto';
   const cuerpo = html`<div id="mv-modo"></div>
     <div>
-      <div class="amount-field">
-        <select id="mv-moneda" class="cur" aria-label="Moneda">
-          ${(['USD', 'VES', 'USD_BCV'] as const).map((k) => html`<option value="${k}" ${k === f.moneda ? 'selected' : ''}>${t.monedaCorta[k]}</option>`)}
-        </select>
-        <input
-          id="mv-monto"
-          type="text"
-          inputmode="decimal"
-          autocomplete="off"
-          placeholder="0"
-          aria-label="${t.monto}"
-          value="${monto}"
-          aria-describedby="mv-equiv"
-        />
-      </div>
-      <p class="equiv" id="mv-equiv" aria-live="polite"></p>
+      <span class="field-label">${t.comoPagaste}</span>
+      <div id="mv-pagoen"></div>
     </div>
-    <div id="mv-tasa" class="stack" style="gap:8px">
-      <p class="t-foot muted" id="mv-tasa-info" style="margin:0 4px"></p>
-      <div class="list">
+    <div id="mv-precio"></div>
+    <div class="amount-field">
+      <span class="cur" id="mv-cur" aria-hidden="true">$</span>
+      <input
+        id="mv-monto"
+        type="text"
+        inputmode="decimal"
+        autocomplete="off"
+        placeholder="0"
+        aria-label="${t.monto}"
+        value="${monto}"
+        aria-describedby="mv-equiv"
+      />
+    </div>
+    <div id="mv-compra" class="stack" style="gap:8px">
+      <div id="mv-compra-seg"></div>
+      <div class="list" id="mv-mia-fila" ${f.miTasa ? '' : 'hidden'}>
         <label class="cell"
-          ><span class="grow">${t.otraTasa}</span>
-          <input
-            type="checkbox"
-            role="switch"
-            id="mv-otra"
-            ${f.otraTasa ? 'checked' : ''}
-            style="width:1.4em;height:1.4em"
-        /></label>
-        <label class="cell" id="mv-otra-fila" ${f.otraTasa ? '' : 'hidden'}
-          ><span class="grow">${t.tasaCompra}</span>
+          ><span class="grow">${t.miTasaLabel}</span>
           <input
             type="text"
             inputmode="decimal"
@@ -123,6 +121,20 @@ export function abrirMovimiento(id: string | null, saldar?: Saldar): void {
             value="${m?.tasaManual && m.tasaCompra ? String(m.tasaCompra).replace('.', ',') : ''}"
         /></label>
       </div>
+      <p class="t-foot muted" id="mv-tasa-info" style="margin:0 4px"></p>
+    </div>
+    <p class="equiv" id="mv-equiv" aria-live="polite"></p>
+    <div>
+      <label class="field-label" for="mv-nota" id="mv-nota-l">${esGasto ? t.nombreGasto : t.nota}</label>
+      <input
+        id="mv-nota"
+        class="text-input"
+        type="text"
+        maxlength="120"
+        autocomplete="off"
+        placeholder="${esGasto ? t.nombreGastoEj : t.notaEj}"
+        value="${m?.nota ?? ''}"
+      />
     </div>
     <div id="mv-quien"></div>
     <div id="mv-para"></div>
@@ -140,22 +152,6 @@ export function abrirMovimiento(id: string | null, saldar?: Saldar): void {
           aria-label="${t.otraFecha}"
           value="${f.fecha}"
           max="${hoy()}"
-        />
-      </div>
-    </div>
-    <div>
-      <button type="button" class="link" id="mv-nota-btn" ${f.conNota ? 'hidden' : ''}>
-        ${icon('mas')} ${t.agregarNota}
-      </button>
-      <div id="mv-nota-fila" ${f.conNota ? '' : 'hidden'}>
-        <label class="field-label" for="mv-nota">${t.nota}</label>
-        <input
-          id="mv-nota"
-          class="text-input"
-          type="text"
-          maxlength="120"
-          placeholder="${t.notaEj}"
-          value="${m?.nota ?? ''}"
         />
       </div>
     </div>
@@ -210,11 +206,44 @@ function pintar() {
         </p>`.s
       : '';
 
-  q('#mv-tasa').hidden = f.moneda === 'USD';
-  q('#mv-otra-fila').hidden = !f.otraTasa;
+  // How it was paid: dollars, or bolívares with how the price was quoted and what the bolívares cost.
+  const bs = f.moneda !== 'USD';
   const tasas = tasasDelDia(d.historial, f.fecha);
-  q('#mv-tasa-info').textContent =
-    `${t.monedaAyuda[f.moneda]} ${t.tasaDelDia(diaCorto(f.fecha), fmtTasa(tasas.bcv), fmtTasa(tasas.binance))}`;
+  q('#mv-pagoen').innerHTML = seg(
+    (['USD', 'BS'] as const).map((k) => [k, t.pagoEn[k]] as ['USD' | 'BS', string]),
+    bs ? 'BS' : 'USD',
+    'pagoen',
+    t.comoPagaste,
+  ).s;
+  q('#mv-precio').innerHTML = bs
+    ? html`<span class="field-label">${t.precioEstaba}</span>${seg(
+          PRECIOS.map((k) => [k, t.precios[k]] as [Precio, string]),
+          f.moneda as Precio,
+          'precio',
+          t.precioEstaba,
+        )}`.s
+    : '';
+  q('#mv-cur').textContent = t.simbolo[f.moneda];
+  q('#mv-compra').hidden = !bs;
+  q('#mv-compra-seg').innerHTML = html`<span class="field-label">${t.comprasteA}</span>${seg(
+      [
+        ['binance', t.binanceChip(fmtTasa(tasas.binance))],
+        ['mia', t.miTasa],
+      ] as Array<['binance' | 'mia', string]>,
+      f.miTasa ? 'mia' : 'binance',
+      'compra',
+      t.comprasteA,
+    )}`.s;
+  q('#mv-mia-fila').hidden = !f.miTasa;
+  q('#mv-tasa-info').textContent = t.tasaDelDia(
+    diaCorto(f.fecha),
+    fmtTasa(tasas.bcv),
+    fmtTasa(tasas.euro),
+    fmtTasa(tasas.binance),
+  );
+  const gastoAhora = f.tipo === 'gasto';
+  q('#mv-nota-l').textContent = gastoAhora ? t.nombreGasto : t.nota;
+  q<HTMLInputElement>('#mv-nota').placeholder = gastoAhora ? t.nombreGastoEj : t.notaEj;
 
   // Who paid (and, for a payment between the two, the other one receives it).
   q('#mv-quien').innerHTML =
@@ -289,22 +318,27 @@ function calcular(): {
   if (!dlg || !d) return { costo: null, monto: null, error: null };
   const q = (s: string) => $(s, dlg as HTMLDialogElement) as HTMLElement;
   const monto = parseMonto(($('#mv-monto', dlg) as HTMLInputElement).value);
-  const manual = f.otraTasa ? parseDecimal(($('#mv-tasa-in', dlg) as HTMLInputElement).value) : null;
+  const manual = f.miTasa ? parseDecimal(($('#mv-tasa-in', dlg) as HTMLInputElement).value) : null;
   let costo = null,
     error: string | null = null;
   if (monto && monto > 0) {
     try {
       costo = costoReal(f.moneda, monto, tasasDelDia(d.historial, f.fecha), manual);
     } catch (err) {
-      error = err instanceof TasaFaltante ? (err.cual === 'bcv' ? t.faltaBcv : t.faltaTasa) : String(err);
+      error =
+        err instanceof TasaFaltante
+          ? err.cual === 'bcv'
+            ? t.faltaBcv
+            : err.cual === 'euro'
+              ? t.faltaEuro
+              : t.faltaTasa
+          : String(err);
     }
   }
   const eq = q('#mv-equiv');
   if (error) eq.textContent = error;
-  else if (costo && f.moneda !== 'USD')
-    eq.innerHTML = html`${t.costoReal}:
-      <b>${fmtUSD(costo.realCents, 'exact')}</b
-      >${costo.ahorroBrechaCents > 0 ? html` · ${t.ahorroBrecha(costo.ahorroBrechaCents)}` : ''}`.s;
+  else if (costo && costo.bsCents !== null)
+    eq.innerHTML = html`<b>${t.pagasteCosto(fmtBs(costo.bsCents), fmtUSD(costo.realCents, 'exact'))}</b>`.s;
   else eq.textContent = '';
 
   const h = q('#mv-hint');
@@ -364,6 +398,23 @@ function clic(ev: Event) {
         // In an expense the category is optional: tapping the chosen one again clears it.
         f.destino = f.tipo === 'gasto' && f.destino === v ? null : v;
         break;
+      case 'pagoen':
+        f.moneda = v === 'USD' ? 'USD' : ultimoPrecio();
+        break;
+      case 'precio':
+        f.moneda = v as Moneda;
+        recordar('precio', v);
+        break;
+      case 'compra': {
+        f.miTasa = v === 'mia';
+        const input = $<HTMLInputElement>('#mv-tasa-in', dlg as HTMLDialogElement);
+        // Starts at Binance of the day; they change it if they bought at another rate.
+        const bin = tasasDelDia(get().datos?.historial ?? {}, f.fecha).binance;
+        if (f.miTasa && input && !input.value && bin) input.value = String(bin).replace('.', ',');
+        pintar();
+        if (f.miTasa) input?.focus();
+        return;
+      }
       case 'dia':
         f.fecha = v;
         ($('#mv-fecha', dlg as HTMLDialogElement) as HTMLInputElement).value = v;
@@ -375,24 +426,11 @@ function clic(ev: Event) {
   const id = (ev.target as Element).closest('button')?.id;
   if (id === 'mv-guardar') void guardar();
   if (id === 'mv-borrar') void borrar();
-  if (id === 'mv-nota-btn') {
-    f.conNota = true;
-    const dd = dlg as HTMLDialogElement;
-    ($('#mv-nota-btn', dd) as HTMLElement).hidden = true;
-    ($('#mv-nota-fila', dd) as HTMLElement).hidden = false;
-    $<HTMLInputElement>('#mv-nota', dd)?.focus();
-  }
 }
 
 function entrada(ev: Event) {
   const el = ev.target as HTMLInputElement;
-  if (el.id === 'mv-otra') {
-    f.otraTasa = el.checked;
-    pintar();
-  } else if (el.id === 'mv-moneda') {
-    f.moneda = el.value as Moneda;
-    pintar();
-  } else if (el.id === 'mv-fecha' && el.value) {
+  if (el.id === 'mv-fecha' && el.value) {
     f.fecha = el.value;
     pintar();
   } else if (el.id === 'mv-monto' || el.id === 'mv-tasa-in') calcular();
@@ -433,7 +471,7 @@ async function guardar() {
     montoCents: monto,
     tasaBcv: costo.tasaBcv,
     tasaCompra: costo.tasaCompra,
-    tasaManual: f.moneda !== 'USD' && f.otraTasa,
+    tasaManual: f.moneda !== 'USD' && f.miTasa,
     realCents: costo.realCents,
     bsCents: costo.bsCents,
     ahorroCents: costo.ahorroBrechaCents,

@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Buscar tasas BCV y Binance
+      - name: Buscar tasas BCV (dólar y euro) y Binance
         run: |
           python3 - <<'PY'
           import json, os, statistics, datetime, urllib.request
@@ -46,6 +46,13 @@ jobs:
           except Exception as e:
               print('BCV no respondió:', e)
 
+          euro = None
+          try:
+              euro = numero(pedir('https://ve.dolarapi.com/v1/euros/oficial'))
+              if euro: fuentes.append('BCV euro vía DolarAPI')
+          except Exception as e:
+              print('BCV euro no respondió:', e)
+
           binance = None
           try:
               d = pedir('https://p2p.binance.com/bapi/c2c/v2/friendly/c2c/adv/search',
@@ -65,15 +72,16 @@ jobs:
               except Exception as e:
                   print('Paralelo no respondió:', e)
 
-          if bcv is None and binance is None:
+          if bcv is None and binance is None and euro is None:
               print('No se pudo actualizar ninguna tasa; se deja la anterior.')
               raise SystemExit(0)
 
           nuevo = {
               'bcv': bcv if bcv else antes.get('bcv'),
               'binance': binance if binance else antes.get('binance'),
+              'euro': euro if euro else antes.get('euro'),
               'fecha': hoy,
-              'fuente': '; '.join(fuentes) + ('' if bcv and binance else ' (una tasa sin actualizar)'),
+              'fuente': '; '.join(fuentes) + ('' if bcv and binance and euro else ' (alguna tasa sin actualizar)'),
               'manual': False,
           }
           json.dump(nuevo, open('public/tasas.json', 'w'), ensure_ascii=False, indent=2)
@@ -83,7 +91,7 @@ jobs:
           # Only rates fetched today are stored; a missing one stays null.
           ruta = 'public/tasas-historial.json'
           historial = json.load(open(ruta)) if os.path.exists(ruta) else {}
-          historial[hoy] = {'bcv': bcv, 'binance': binance}
+          historial[hoy] = {'bcv': bcv, 'binance': binance, 'euro': euro}
           json.dump(dict(sorted(historial.items())), open(ruta, 'w'), ensure_ascii=False, indent=2)
           PY
 

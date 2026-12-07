@@ -1,10 +1,11 @@
 /** Rates published by the daily GitHub Action (public/tasas.json and public/tasas-historial.json). */
-import type { Historial } from '../core/fx';
+import type { Historial, TasasGuardadas } from '../core/fx';
 import type { TasasHoy } from './repo';
 
 interface TasasJson {
   bcv: number | null;
   binance: number | null;
+  euro?: number | null;
   fecha: string;
   fuente?: string;
   manual?: boolean;
@@ -35,16 +36,20 @@ export function combinarTasas(
   publicadas: { hoy: TasasJson | null; historial: Historial },
   manual: Historial,
 ): { historial: Historial; tasaHoy: TasasHoy | null } {
-  const h: Record<string, { bcv: number | null; binance: number | null }> = { ...publicadas.historial };
+  const h: Record<string, TasasGuardadas> = { ...publicadas.historial };
   const hoy = publicadas.hoy;
-  if (hoy?.fecha) h[hoy.fecha] = { bcv: hoy.bcv, binance: hoy.binance };
+  if (hoy?.fecha) h[hoy.fecha] = { bcv: hoy.bcv, binance: hoy.binance, euro: hoy.euro ?? null };
   for (const [fecha, t] of Object.entries(manual)) {
     const base = h[fecha];
-    h[fecha] = { bcv: t.bcv ?? base?.bcv ?? null, binance: t.binance ?? base?.binance ?? null };
+    h[fecha] = {
+      bcv: t.bcv ?? base?.bcv ?? null,
+      binance: t.binance ?? base?.binance ?? null,
+      euro: t.euro ?? base?.euro ?? null,
+    };
   }
   const ultimo = Object.keys(h).sort().at(-1);
   if (!ultimo) return { historial: h, tasaHoy: null };
-  const t = h[ultimo] as { bcv: number | null; binance: number | null };
+  const t = h[ultimo] as TasasGuardadas;
   const esManual = ultimo in manual;
   return {
     historial: h,
@@ -52,6 +57,7 @@ export function combinarTasas(
       fecha: ultimo,
       bcv: t.bcv,
       binance: t.binance,
+      euro: t.euro ?? null,
       manual: esManual,
       fuente: esManual ? 'Corregida a mano' : ultimo === hoy?.fecha ? (hoy.fuente ?? '') : 'Historial',
     },

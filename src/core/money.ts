@@ -115,6 +115,11 @@ export function fmtUSD(c: Cents, style: UsdStyle = 'auto'): string {
   return `${sign}$${body}`;
 }
 
+/** Euro cents, for a price quoted in "€ at BCV". */
+export function fmtEUR(c: Cents): string {
+  return fmtUSD(c).replace('$', '€');
+}
+
 export function fmtBs(c: Cents): string {
   return `${c < 0 ? MINUS : ''}Bs ${bs2.format(Math.abs(c) / 100)}`;
 }

@@ -46,7 +46,16 @@ export interface Repo {
   guardarEtapa(e: Etapa): Promise<void>;
   borrarEtapa(id: string): Promise<void>;
   guardarNotas(notas: string): Promise<void>;
-  guardarTasaManual(fecha: string, bcv: number, binance: number): Promise<void>;
+  /** euro null: keep the automatic one for that day. */
+  guardarTasaManual(fecha: string, bcv: number, binance: number, euro: number | null): Promise<void>;
+
+  /**
+   * Deletes a category, goal or debt and moves what it had to `destino` (null: expenses go without a
+   * category; a goal's or debt's movements and checklist go with it). See core/borrar.ts.
+   */
+  borrarCategoria(id: string, destino: string | null): Promise<void>;
+  borrarMeta(id: string, destino: string | null): Promise<void>;
+  borrarDeuda(id: string, destino: string | null): Promise<void>;
 
   exportar(): Promise<Respaldo>;
   importar(r: Respaldo): Promise<void>;

@@ -24,8 +24,36 @@ const PANTALLAS = [
     'anotar',
     async (p) => {
       await p.click('[data-on="anotar"]');
-      await p.fill('#mv-monto', '40');
-      await p.selectOption('#mv-moneda', 'USD_BCV');
+      await p.click('#mv-pagoen [data-v="BS"]');
+      await p.click('#mv-precio [data-v="USD_BCV"]');
+      await p.fill('#mv-monto', '10');
+      await p.fill('#mv-nota', 'Farmatodo');
+    },
+  ],
+  [
+    'anotar-mitasa',
+    async (p) => {
+      await p.click('[data-on="anotar"]');
+      await p.click('#mv-pagoen [data-v="BS"]');
+      await p.click('#mv-precio [data-v="EUR_BCV"]');
+      await p.fill('#mv-monto', '10');
+      await p.click('#mv-compra [data-v="mia"]');
+    },
+  ],
+  [
+    'borrar-categoria',
+    async (p) => {
+      await p.click('.nav-head [data-on="ir-ajustes"]');
+      await p.click('[data-on="ir-ajustes"][data-pagina="categorias"]');
+      await p.click('[data-on="borrar-cat"][data-id="mascota"]');
+    },
+  ],
+  [
+    'borrar-fondo',
+    async (p) => {
+      await p.click('.nav-head [data-on="ir-ajustes"]');
+      await p.click('[data-on="ir-ajustes"][data-pagina="metas"]');
+      await p.click('[data-on="borrar-meta"][data-id="viaje"]');
     },
   ],
   [
@@ -51,6 +79,7 @@ const PANTALLAS = [
   ],
 ];
 
+const SHEETS = ['anotar', 'anotar-mitasa', 'convertir', 'saldar', 'borrar-categoria', 'borrar-fondo'];
 const solo = process.env.SOLO?.split(',');
 for (const [nombreDisp, disp] of [
   ['iphone', devices['iPhone 15']],
@@ -64,7 +93,7 @@ for (const [nombreDisp, disp] of [
     page.on('pageerror', (e) => errores.push(`${nombreDisp}/${scheme}: ${e.message}`));
     for (const [nombre, ir] of PANTALLAS) {
       if (solo && !solo.includes(nombre)) continue;
-      if (nombreDisp === 'ipad' && ['anotar', 'convertir', 'saldar'].includes(nombre)) continue;
+      if (nombreDisp === 'ipad' && SHEETS.includes(nombre)) continue;
       await page.goto(url);
       await page.waitForSelector('.tabbar');
       await page.waitForFunction(() => !document.querySelector('[aria-busy="true"]'));
@@ -83,7 +112,7 @@ for (const [nombreDisp, disp] of [
       }
       await page.screenshot({
         path: `${out}/${nombreDisp}-${nombre}-${scheme}.png`,
-        fullPage: !['anotar', 'convertir', 'saldar'].includes(nombre),
+        fullPage: !SHEETS.includes(nombre),
       });
     }
     await ctx.close();

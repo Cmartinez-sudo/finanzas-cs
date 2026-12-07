@@ -2,8 +2,26 @@
 import { t } from '../strings';
 
 let timer: ReturnType<typeof setTimeout> | undefined;
+/** Runs when the current toast goes away without its button being tapped (time out, replaced, page closed). */
+let alIrse: (() => void) | undefined;
 
-export function toast(msg: string, accion?: { label: string; fn: () => void | Promise<void> }): void {
+function soltar() {
+  const f = alIrse;
+  alIrse = undefined;
+  f?.();
+}
+if (typeof window !== 'undefined') window.addEventListener('pagehide', soltar);
+
+/**
+ * @param irse runs when the toast leaves without the action being used; a deletion waits for it, so
+ *   "Deshacer" only has to cancel.
+ */
+export function toast(
+  msg: string,
+  accion?: { label: string; fn: () => void | Promise<void> },
+  irse?: () => void,
+): void {
+  soltar();
   let el = document.getElementById('toast');
   if (!el) {
     el = document.createElement('div');
@@ -22,15 +40,23 @@ export function toast(msg: string, accion?: { label: string; fn: () => void | Pr
     b.type = 'button';
     b.textContent = accion.label;
     b.onclick = () => {
+      alIrse = undefined;
       ocultar();
       void accion.fn();
     };
     el.append(b);
   }
   el.hidden = false;
+  alIrse = irse;
   clearTimeout(timer);
   // Longer when there is something to act on, so VoiceOver users can reach the button.
-  timer = setTimeout(ocultar, accion ? 8000 : 3500);
+  timer = setTimeout(
+    () => {
+      ocultar();
+      soltar();
+    },
+    accion ? 8000 : 3500,
+  );
 }
 
 function ocultar() {

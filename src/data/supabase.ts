@@ -175,9 +175,10 @@ export class SupabaseRepo implements Repo {
   }
 
   private async tasasManual(): Promise<Historial> {
-    const rows = await this.q<Row[]>(this.sb.from('tasas_manual').select('fecha,bcv,binance'));
+    // '*' so it still loads if migration 003 (the euro column) hasn't run yet.
+    const rows = await this.q<Row[]>(this.sb.from('tasas_manual').select('*'));
     return Object.fromEntries(
-      rows.map((r) => [String(r.fecha), { bcv: num(r.bcv), binance: num(r.binance) }]),
+      rows.map((r) => [String(r.fecha), { bcv: num(r.bcv), binance: num(r.binance), euro: num(r.euro) }]),
     );
   }
 
@@ -257,8 +258,18 @@ export class SupabaseRepo implements Repo {
   async guardarNotas(notas: string) {
     await this.q(this.sb.from('ajustes').upsert({ id: 'app', notas, updated_at: new Date().toISOString() }));
   }
-  async guardarTasaManual(fecha: string, bcv: number, binance: number) {
-    await this.q(this.sb.from('tasas_manual').upsert({ fecha, bcv, binance, por: this.persona }));
+  async guardarTasaManual(fecha: string, bcv: number, binance: number, euro: number | null) {
+    await this.q(this.sb.from('tasas_manual').upsert({ fecha, bcv, binance, euro, por: this.persona }));
+  }
+  // The database functions of migration 003 move what the deleted item had, both people's rows included.
+  async borrarCategoria(id: string, destino: string | null) {
+    await this.q(this.sb.rpc('borrar_categoria', { p_id: id, p_destino: destino }));
+  }
+  async borrarMeta(id: string, destino: string | null) {
+    await this.q(this.sb.rpc('borrar_meta', { p_id: id, p_destino: destino }));
+  }
+  async borrarDeuda(id: string, destino: string | null) {
+    await this.q(this.sb.rpc('borrar_deuda', { p_id: id, p_destino: destino }));
   }
 
   async exportar(): Promise<Respaldo> {

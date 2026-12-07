@@ -11,13 +11,23 @@ import { roundHalfAway, type Cents } from './money';
  * - VES: paid in bolívares. Real cost = bolívares ÷ purchase rate.
  * - USD_BCV: priced in "$ at BCV" and charged in bolívares. Bolívares = dollars × BCV,
  *   then real cost = bolívares ÷ purchase rate.
+ * - EUR_BCV: priced in "€ at BCV" and charged in bolívares. Bolívares = euros × BCV euro rate,
+ *   then real cost = bolívares ÷ purchase rate.
+ * The purchase rate is what the bolívares cost them: Binance of the day unless they bought at another rate.
  */
-export type Moneda = 'USD' | 'VES' | 'USD_BCV';
+export type Moneda = 'USD' | 'VES' | 'USD_BCV' | 'EUR_BCV';
+export const MONEDAS: readonly Moneda[] = ['USD', 'VES', 'USD_BCV', 'EUR_BCV'];
+
+/** How a price in bolívares was quoted: the bolívares themselves, or dollars / euros at the BCV rate. */
+export type Precio = Exclude<Moneda, 'USD'>;
+export const PRECIOS: readonly Precio[] = ['VES', 'USD_BCV', 'EUR_BCV'];
 
 export interface TasasDia {
   fecha: string; // YYYY-MM-DD
   bcv: number | null;
   binance: number | null;
+  /** BCV rate of the euro (Bs per €). */
+  euro: number | null;
 }
 
 export interface Costo {
@@ -27,27 +37,34 @@ export interface Costo {
   bsCents: Cents | null;
   /** Rate the bolívares were bought at (Bs per $), when it applies. */
   tasaCompra: number | null;
-  /** BCV rate used to turn a "$ BCV" price into bolívares. */
+  /** BCV rate used to turn a "$ BCV" or "€ BCV" price into bolívares (the euro rate for EUR_BCV). */
   tasaBcv: number | null;
   /** For USD_BCV: quoted dollars minus real cost — what paying in bolívares saved. */
   ahorroBrechaCents: Cents;
 }
 
 export class TasaFaltante extends Error {
-  constructor(public readonly cual: 'bcv' | 'compra') {
-    super(cual === 'bcv' ? 'Falta la tasa BCV del día' : 'Falta la tasa a la que compraron los bolívares');
+  constructor(public readonly cual: 'bcv' | 'euro' | 'compra') {
+    super(
+      cual === 'bcv'
+        ? 'Falta la tasa BCV del día'
+        : cual === 'euro'
+          ? 'Falta la tasa BCV del euro del día'
+          : 'Falta la tasa a la que compraron los bolívares',
+    );
   }
 }
 
 /**
- * @param montoCents amount in the quoted currency's cents (US cents for USD and USD_BCV, céntimos for VES)
+ * @param montoCents amount in the quoted currency's cents (US cents for USD and USD_BCV, euro cents for
+ *   EUR_BCV, céntimos for VES)
  * @param tasas rates of the payment day
  * @param tasaCompraManual rate the bolívares were actually bought at, if not Binance's
  */
 export function costoReal(
   moneda: Moneda,
   montoCents: Cents,
-  tasas: Pick<TasasDia, 'bcv' | 'binance'> | null,
+  tasas: (Pick<TasasDia, 'bcv' | 'binance'> & { euro?: number | null }) | null,
   tasaCompraManual?: number | null,
 ): Costo {
   if (moneda === 'USD')
@@ -66,11 +83,19 @@ export function costoReal(
     };
   }
 
-  const bcv = tasas?.bcv ?? null;
-  if (!bcv || bcv <= 0) throw new TasaFaltante('bcv');
+  const euro = moneda === 'EUR_BCV';
+  const bcv = (euro ? tasas?.euro : tasas?.bcv) ?? null;
+  if (!bcv || bcv <= 0) throw new TasaFaltante(euro ? 'euro' : 'bcv');
   const bsCents = roundHalfAway(montoCents * bcv);
   const realCents = roundHalfAway(bsCents / compra);
-  return { realCents, bsCents, tasaCompra: compra, tasaBcv: bcv, ahorroBrechaCents: montoCents - realCents };
+  return {
+    realCents,
+    bsCents,
+    tasaCompra: compra,
+    tasaBcv: bcv,
+    // Euros and dollars can't be subtracted, so there is no gap saving for a price in euros.
+    ahorroBrechaCents: euro ? 0 : montoCents - realCents,
+  };
 }
 
 /** Converts real US cents to bolívares at a rate, for showing equivalents. */
@@ -78,7 +103,13 @@ export function usdABs(usdCents: Cents, tasa: number): Cents {
   return roundHalfAway(usdCents * tasa);
 }
 
-export type Historial = Readonly<Record<string, { bcv: number | null; binance: number | null }>>;
+export interface TasasGuardadas {
+  bcv: number | null;
+  binance: number | null;
+  /** Missing in history written before the euro was added. */
+  euro?: number | null;
+}
+export type Historial = Readonly<Record<string, TasasGuardadas>>;
 
 /**
  * Rates for a date: that day's, or the closest earlier day that has each rate
@@ -90,13 +121,15 @@ export function tasasDelDia(historial: Historial, fecha: string): TasasDia {
     .sort()
     .reverse();
   let bcv: number | null = null,
-    binance: number | null = null;
+    binance: number | null = null,
+    euro: number | null = null;
   for (const d of dias) {
     const t = historial[d];
     if (!t) continue;
     if (bcv === null && t.bcv) bcv = t.bcv;
     if (binance === null && t.binance) binance = t.binance;
-    if (bcv !== null && binance !== null) break;
+    if (euro === null && t.euro) euro = t.euro;
+    if (bcv !== null && binance !== null && euro !== null) break;
   }
-  return { fecha, bcv, binance };
+  return { fecha, bcv, binance, euro };
 }

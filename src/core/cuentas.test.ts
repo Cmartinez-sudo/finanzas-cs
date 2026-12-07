@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { cuentaDelMes, gastadoPara, paraDe, parteCarlos, quienDebe, rentaId, saldoHasta } from './cuentas';
+import {
+  cuentaDelMes,
+  gastadoPara,
+  paraDe,
+  parteCarlos,
+  quienDebe,
+  quienPagaCasa,
+  rentaId,
+  saldoHasta,
+} from './cuentas';
 import { CATEGORIAS, PLAN } from './fixtures';
 import type { Movimiento, Plan } from './model';
 
@@ -186,5 +195,53 @@ describe('gastadoPara', () => {
     ];
     expect(gastadoPara(movs, CATEGORIAS, '2026-12', 'sofia')).toBe(25_000);
     expect(gastadoPara(movs, CATEGORIAS, '2026-12', 'carlos')).toBe(0);
+  });
+});
+
+describe('quienPagaCasa (la torta de Inicio)', () => {
+  // Case 5: Carlos rent $1,000 (plan) + groceries $80; Sofía groceries $1,300 → 45.4 % / 54.6 %.
+  it('credits Carlos with the rent of the plan and splits by who paid', () => {
+    const r = quienPagaCasa(
+      PLANES,
+      CATEGORIAS,
+      [renta, mov({ persona: 'carlos', realCents: 8_000 }), sofiaCasa(130_000)],
+      '2026-12',
+    );
+    expect(r.carlosCents).toBe(108_000);
+    expect(r.sofiaCents).toBe(130_000);
+    expect(r.carlosDecimas).toBe(454);
+    expect(1000 - (r.carlosDecimas as number)).toBe(546);
+  });
+
+  it('does not add the rent written down as an expense on top of the plan', () => {
+    const sin = quienPagaCasa(PLANES, CATEGORIAS, [], '2026-12');
+    const con = quienPagaCasa(PLANES, CATEGORIAS, [renta], '2026-12');
+    expect(con).toEqual(sin);
+    expect(sin.carlosCents).toBe(100_000);
+    expect(sin.carlosDecimas).toBe(1000);
+  });
+
+  it('counts imprevistos and "Los dos" by who paid; not personal things nor "Saldar"', () => {
+    const r = quienPagaCasa(
+      PLANES,
+      CATEGORIAS,
+      [
+        mov({ persona: 'sofia', categoriaId: 'imprevisto', realCents: 5_000 }),
+        mov({ persona: 'sofia', para: 'dos', categoriaId: 'dos-salidas', realCents: 6_000 }),
+        mov({ persona: 'carlos', para: 'dos', categoriaId: null, realCents: 2_000 }),
+        mov({ persona: 'sofia', para: 'carlos', categoriaId: null, realCents: 9_999 }),
+        mov({ persona: 'carlos', para: 'carlos', categoriaId: 'c-gym', realCents: 9_999 }),
+        mov({ tipo: 'saldo', persona: 'carlos', para: 'sofia', categoriaId: null, realCents: 50_000 }),
+      ],
+      '2026-12',
+    );
+    expect(r.sofiaCents).toBe(11_000);
+    expect(r.carlosCents).toBe(102_000);
+  });
+
+  it('is empty with no plan and no expenses', () => {
+    const r = quienPagaCasa([], CATEGORIAS, [], '2026-12');
+    expect(r.totalCents).toBe(0);
+    expect(r.carlosDecimas).toBeNull();
   });
 });

@@ -1,6 +1,6 @@
 /** Gastos: every movement of the month from both of them, grouped by day, with the budgets folded below. */
 import { diaLegible } from '../core/fechas';
-import { fmtBs, fmtUSD, sumCents } from '../core/money';
+import { fmtBs, fmtEUR, fmtUSD, sumCents } from '../core/money';
 import { INICIO_CUENTAS, PERSONAS, mesDe, type Movimiento } from '../core/model';
 import { paraDe, rentaId } from '../core/cuentas';
 import { catsGrupo, catsPersona, destino, movsDelMes, plan as planDe } from '../app/selectores';
@@ -13,9 +13,12 @@ import { NOMBRE, t } from '../strings';
 import { bloquePresupuesto, cabecera, selectorMes, vacio } from './comunes';
 import { abrirMovimiento } from './movimiento';
 
-/** Second line of a row: group or who it is for · who paid (· "se reparte" for Carlos's house extras). */
-function subtitulo(d: Datos, e: Estado, m: Movimiento, grupo: string): string {
-  const partes = [grupo];
+/**
+ * Second line of a row: group (or, for a named expense, its category) · who paid
+ * (· "se reparte" for Carlos's house extras).
+ */
+function subtitulo(d: Datos, e: Estado, m: Movimiento, primero: string): string {
+  const partes = [primero];
   if (m.tipo === 'gasto' || m.tipo === 'saldo') {
     if (m.tipo === 'gasto') partes.push(t.pago(m.persona, e.persona));
     if (
@@ -61,21 +64,34 @@ export function vistaGastos(e: Estado): Html {
   }
   const fila = (m: Movimiento) => {
     const x = destino(d, m);
-    const sub = subtitulo(d, e, m, x.grupo);
+    // With a name, the name is the title and the category (or what it went to) moves to the second line.
+    const nombre = m.nota.trim();
+    const titulo = nombre || x.nombre;
+    const primero = !nombre
+      ? x.grupo
+      : m.tipo === 'gasto'
+        ? m.categoriaId
+          ? x.nombre
+          : x.grupo
+        : m.tipo === 'saldo'
+          ? x.nombre
+          : `${x.nombre} · ${x.grupo}`;
+    const sub = subtitulo(d, e, m, primero);
     const signo = m.tipo === 'retiro' ? '−' : '';
-    const bs =
-      m.bsCents !== null
-        ? html`<small
-            >${fmtBs(m.bsCents)}${m.moneda === 'USD_BCV' ? ` · ${fmtUSD(m.montoCents)} BCV` : ''}</small
-          >`
-        : '';
+    const precio =
+      m.moneda === 'USD_BCV'
+        ? ` · ${fmtUSD(m.montoCents)} BCV`
+        : m.moneda === 'EUR_BCV'
+          ? ` · ${fmtEUR(m.montoCents)} BCV`
+          : '';
+    const bs = m.bsCents !== null ? html`<small>${fmtBs(m.bsCents)}${precio}</small>` : '';
     const inner = html`<span class="badge-icon k-${x.k}">${icon(x.icono)}</span>
       <span class="grow">
-        <span class="title">${x.nombre}${m.nota ? ` · ${m.nota}` : ''}</span>
+        <span class="title">${titulo}</span>
         <span class="subtitle">${sub}</span>
       </span>
       <span class="amount">${signo}${fmtUSD(m.realCents)}${bs}</span>`;
-    const label = `${x.nombre}, ${fmtUSD(m.realCents)}, ${sub}`;
+    const label = `${titulo}, ${fmtUSD(m.realCents)}, ${sub}`;
     return m.anotadoPor === e.persona
       ? html`<button
           class="cell has-icon mov"

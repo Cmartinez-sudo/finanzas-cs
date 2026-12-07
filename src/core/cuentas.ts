@@ -187,3 +187,34 @@ export function quienDebe(saldo: Cents): { de: Persona; a: Persona; montoCents: 
     ? { de: 'carlos', a: 'sofia', montoCents: saldo }
     : { de: 'sofia', a: 'carlos', montoCents: -saldo };
 }
+
+export interface QuienPagaCasa {
+  carlosCents: Cents;
+  sofiaCents: Cents;
+  totalCents: Cents;
+  /** Carlos's share in tenths of a percent (454 = 45.4 %); Sofía's is 1000 minus this. null when empty. */
+  carlosDecimas: number | null;
+}
+
+/**
+ * Who paid the shared expenses of a month (the pie chart in Inicio), in real dollars: the house
+ * (groups casa + imprevisto) and "Los dos". Carlos is credited with the month's rent budget, like the
+ * balance does, so rent expenses written down are not added again. Payments between the two don't count.
+ */
+export function quienPagaCasa(
+  planes: readonly Plan[],
+  cats: readonly Categoria[],
+  movs: readonly Movimiento[],
+  mes: string,
+): QuienPagaCasa {
+  const c = cuentaDelMes(planes, cats, movs, mes);
+  const carlosCents = c.rentaCents + c.carlosCasaCents + c.dosCarlosCents;
+  const sofiaCents = c.sofiaCasaCents + c.dosSofiaCents;
+  const totalCents = carlosCents + sofiaCents;
+  return {
+    carlosCents,
+    sofiaCents,
+    totalCents,
+    carlosDecimas: totalCents > 0 ? Math.round((carlosCents * 1000) / totalCents) : null,
+  };
+}

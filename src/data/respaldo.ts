@@ -1,4 +1,5 @@
 /** Validates a backup file before anything is written, so a wrong file cannot overwrite data. */
+import { MONEDAS } from '../core/fx';
 import type { Movimiento } from '../core/model';
 import type { Respaldo } from './repo';
 
@@ -65,7 +66,7 @@ export function validarRespaldo(raw: unknown): Respaldo {
         x.para === null ||
         ['casa', 'dos', 'carlos', 'sofia'].includes(x.para as string)) &&
       (x.anotadoPor === undefined || esPersona(x.anotadoPor)) &&
-      ['USD', 'VES', 'USD_BCV'].includes(x.moneda as string) &&
+      (MONEDAS as readonly string[]).includes(x.moneda as string) &&
       esCents(x.montoCents) &&
       (x.montoCents as number) > 0 &&
       esCents(x.realCents) &&

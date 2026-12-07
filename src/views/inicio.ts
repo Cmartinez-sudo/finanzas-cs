@@ -1,9 +1,12 @@
-/** Inicio: the balance between the two, Sofía towards the rent, what you have left, and the checklist. */
+/**
+ * Inicio: the balance between the two, who pays the house (pie chart), Sofía towards the rent,
+ * what you have left, and the checklist.
+ */
 import { mesActual } from '../core/fechas';
 import { fmtUSD, sumCents } from '../core/money';
-import { AJUSTE_CASA, INICIO_CUENTAS, otra, type Persona } from '../core/model';
+import { AJUSTE_CASA, INICIO_CUENTAS, PERSONAS, otra, type Persona } from '../core/model';
 import { checklistDe, presupuestoPersonal, type ItemChecklist } from '../core/plan';
-import { cuentaDelMes, gastadoPara, quienDebe, saldoHasta } from '../core/cuentas';
+import { cuentaDelMes, gastadoPara, quienDebe, quienPagaCasa, saldoHasta } from '../core/cuentas';
 import { nombreClave, plan as planDe } from '../app/selectores';
 import { get, getRepo, set, type Estado } from '../app/store';
 import type { Datos } from '../data/repo';
@@ -11,7 +14,7 @@ import { onChange, onClick } from '../ui/eventos';
 import { haptic, toast, toastError } from '../ui/feedback';
 import { cx, html, type Html } from '../ui/html';
 import { icon } from '../ui/icons';
-import { t } from '../strings';
+import { NOMBRE, t } from '../strings';
 import { cabecera, diasRestantes, selectorMes } from './comunes';
 import { abrirMovimiento } from './movimiento';
 
@@ -145,6 +148,56 @@ function tarjetaSaldo(d: Datos, e: Estado): Html {
   </section>`;
 }
 
+const pct = (decimas: number) => `${(decimas / 10).toFixed(1).replace('.', ',')} %`;
+
+/** Pie chart: how much of the shared expenses each one paid this month (rent of the plan included). */
+function tortaCasa(d: Datos, e: Estado): Html {
+  if (e.mes < INICIO_CUENTAS) return html``;
+  const q = quienPagaCasa(d.planes, d.categorias, d.movimientos, e.mes);
+  if (q.carlosDecimas === null)
+    return html`<section class="card" aria-label="${t.torta.titulo}">
+      <h2 class="t-headline">${t.torta.titulo}</h2>
+      <p class="t-sub muted" style="margin-top:4px">${t.torta.vacio}</p>
+    </section>`;
+  const partes: Record<Persona, { decimas: number; cents: number }> = {
+    carlos: { decimas: q.carlosDecimas, cents: q.carlosCents },
+    sofia: { decimas: 1000 - q.carlosDecimas, cents: q.sofiaCents },
+  };
+  // Donut: Sofía is the full ring, Carlos's arc is drawn on top from twelve o'clock.
+  const r = 15.915; // circumference 100, so the dash is the percentage
+  const etiqueta = PERSONAS.map((p) => `${NOMBRE[p]} ${pct(partes[p].decimas)}`).join(', ');
+  return html`<section class="card torta" aria-label="${t.torta.titulo}">
+    <h2 class="t-headline">${t.torta.titulo}</h2>
+    <div class="torta-cuerpo">
+      <svg viewBox="0 0 42 42" role="img" aria-label="${etiqueta}">
+        <circle cx="21" cy="21" r="${r}" fill="none" stroke="var(--sofia)" stroke-width="7"></circle>
+        <circle
+          cx="21"
+          cy="21"
+          r="${r}"
+          fill="none"
+          stroke="var(--carlos)"
+          stroke-width="7"
+          stroke-dasharray="${(partes.carlos.decimas / 10).toFixed(2)} ${(100 - partes.carlos.decimas / 10).toFixed(2)}"
+          transform="rotate(-90 21 21)"
+        ></circle>
+      </svg>
+      <ul class="torta-leyenda">
+        ${PERSONAS.map(
+          (p) =>
+            html`<li class="p-${p}">
+              <span class="punto" aria-hidden="true"></span>
+              <span class="grow">${NOMBRE[p]}</span>
+              <b class="num">${pct(partes[p].decimas)}</b>
+              <span class="num muted">${fmtUSD(partes[p].cents)}</span>
+            </li>`,
+        )}
+      </ul>
+    </div>
+    <p class="t-foot muted" style="margin-top:8px">${t.torta.pie}</p>
+  </section>`;
+}
+
 /** How far Sofía is towards the month's rent. */
 function haciaRenta(d: Datos, e: Estado): Html {
   if (e.mes < INICIO_CUENTAS) return html``;
@@ -201,7 +254,7 @@ export function vistaInicio(e: Estado): Html {
 
   return html`${head}
     <div class="stack">
-      ${selectorMes()} ${tarjetaSaldo(d, e)} ${haciaRenta(d, e)}
+      ${selectorMes()} ${tarjetaSaldo(d, e)} ${tortaCasa(d, e)} ${haciaRenta(d, e)}
       <section class="${cx('card', `k-${p}`)}" aria-label="${t.teQueda}">
         <div class="row">
           <h2 class="t-headline">${t.teQueda}</h2>

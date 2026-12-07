@@ -17,6 +17,7 @@ import {
   type TipoMeta,
 } from '../core/model';
 import { categoriasCompartidas, partesCasa } from '../core/plan';
+import { categoriasRenta } from '../core/borrar';
 import { rentaId } from '../core/cuentas';
 import { catsGrupo, catsPersona, deudasActivas, metasActivas, plan as planDe } from '../app/selectores';
 import { get, getRepo, recargar, recordar, set } from '../app/store';
@@ -30,6 +31,13 @@ import { icon } from '../ui/icons';
 import { NOMBRE, t } from '../strings';
 import { VERSION } from '../version';
 import { aplicarTema, temaGuardado } from '../app/tema';
+import {
+  etiquetaArchivada,
+  pedirBorrarCategoria,
+  pedirBorrarDeuda,
+  pedirBorrarEtapa,
+  pedirBorrarMeta,
+} from './borrar';
 
 const PAGINAS: Record<string, string> = {
   plan: 'Montos del plan',
@@ -300,6 +308,7 @@ const GRUPOS: Array<[GrupoGasto, Persona | null, string]> = [
 ];
 
 function paginaCategorias(d: Datos): Html {
+  const rentas = categoriasRenta(d.planes, d.categorias);
   return html`${cabeceraPagina(PAGINAS.categorias as string, true)}
     <div class="stack">
       ${GRUPOS.map(([g, q, n]) => {
@@ -321,14 +330,19 @@ function paginaCategorias(d: Datos): Html {
                     maxlength="40"
                     aria-label="Nombre"
                   />
-                  <label class="t-foot muted" style="display:flex;gap:6px;align-items:center;min-height:44px"
-                    >Archivar
-                    <input
-                      type="checkbox"
-                      data-k="archivada"
-                      ${c.archivada ? 'checked' : ''}
-                      style="width:1.2em;height:1.2em"
-                  /></label>
+                  ${etiquetaArchivada(c.archivada)}
+                  ${
+                    rentas.has(c.id)
+                      ? html`<span class="tag">Renta</span>`
+                      : html`<button
+                          class="icon-btn bad"
+                          data-on="borrar-cat"
+                          data-id="${c.id}"
+                          aria-label="Borrar ${c.nombre}"
+                        >
+                          ${icon('basura')}
+                        </button>`
+                  }
                 </div>`,
             )}
             <button class="cell link" data-on="nueva-cat" data-g="${g}" data-p="${q ?? ''}">
@@ -337,7 +351,9 @@ function paginaCategorias(d: Datos): Html {
           </div>
         </section>`;
       })}
-      <p class="section-foot">Archivar oculta la categoría sin borrar los gastos que ya tiene.</p>
+      <p class="section-foot">
+        Al borrar una categoría con gastos, eliges a qué otra pasarlos. La renta no se puede borrar.
+      </p>
     </div>`;
 }
 
@@ -384,14 +400,9 @@ function paginaMetas(d: Datos): Html {
                 ><span class="grow">Saldo inicial</span
                 >${inMoney('inicial', m.saldoInicialCents, 'Saldo inicial')}</label
               >
-              <label class="cell"
-                ><span class="grow">Archivar</span
-                ><input
-                  type="checkbox"
-                  data-k="archivada"
-                  ${m.archivada ? 'checked' : ''}
-                  style="width:1.2em;height:1.2em"
-              /></label>
+              <button class="cell link bad" data-on="borrar-meta" data-id="${m.id}">
+                ${icon('basura')} Borrar fondo${etiquetaArchivada(m.archivada)}
+              </button>
             </div>
           </section>`,
       )}
@@ -434,14 +445,9 @@ function paginaDeudas(d: Datos): Html {
                 ><span class="grow">Saldo al día</span
                 ><input type="date" data-k="fecha" value="${x.fechaSaldo}"
               /></label>
-              <label class="cell"
-                ><span class="grow">Archivar</span
-                ><input
-                  type="checkbox"
-                  data-k="archivada"
-                  ${x.archivada ? 'checked' : ''}
-                  style="width:1.2em;height:1.2em"
-              /></label>
+              <button class="cell link bad" data-on="borrar-deuda" data-id="${x.id}">
+                ${icon('basura')} Borrar deuda${etiquetaArchivada(x.archivada)}
+              </button>
             </div>
           </section>`,
       )}
@@ -473,7 +479,7 @@ function paginaEtapas(d: Datos): Html {
                 ><input type="month" data-k="hasta" value="${x.hasta ?? ''}" aria-describedby="etapa-ayuda"
               /></label>
               <button class="cell link bad" data-on="borrar-etapa" data-id="${x.id}">
-                ${icon('basura')} Quitar etapa
+                ${icon('basura')} Borrar etapa
               </button>
             </div>
           </section>`,
@@ -523,8 +529,6 @@ export function vistaAjustes(): Html {
 const val = (root: ParentNode, k: string) =>
   ($<HTMLInputElement>(`[data-k="${k}"]`, root)?.value ?? '').trim();
 const cents = (root: ParentNode, k: string) => Math.max(0, parseMonto(val(root, k)) ?? 0);
-const marcado = (root: ParentNode, k: string) =>
-  Boolean($<HTMLInputElement>(`[data-k="${k}"]`, root)?.checked);
 
 function basePlan(d: Datos): Plan {
   const p = planDe(d, mesActual());
@@ -578,7 +582,7 @@ async function guardarPagina(silencioso = false): Promise<boolean> {
     const cs: Categoria[] = [];
     main.querySelectorAll<HTMLElement>('[data-cat]').forEach((row) => {
       const c = d.categorias.find((x) => x.id === row.dataset.cat);
-      if (c) cs.push({ ...c, nombre: val(row, 'nombre') || c.nombre, archivada: marcado(row, 'archivada') });
+      if (c) cs.push({ ...c, nombre: val(row, 'nombre') || c.nombre });
     });
     tareas.push(repo.guardarCategorias(cs));
   } else if (e.pagina === 'metas') {
@@ -596,7 +600,6 @@ async function guardarPagina(silencioso = false): Promise<boolean> {
           cuenta: val(row, 'cuenta'),
           topeCents: tope > 0 ? tope : null,
           saldoInicialCents: cents(row, 'inicial'),
-          archivada: marcado(row, 'archivada'),
         }),
       );
     });
@@ -612,7 +615,6 @@ async function guardarPagina(silencioso = false): Promise<boolean> {
           moneda: val(row, 'moneda') === 'VES' ? 'VES' : 'USD',
           saldoInicialCents: cents(row, 'saldo'),
           fechaSaldo: val(row, 'fecha') || x.fechaSaldo,
-          archivada: marcado(row, 'archivada'),
         }),
       );
     });
@@ -725,20 +727,15 @@ onClick('nueva-etapa', async () => {
   enfocarNombre(`[data-etapa="${x.id}"]`);
 });
 
-onClick('borrar-etapa', async (el) => {
-  const d = get().datos;
-  const x = d?.etapas.find((y) => y.id === el.dataset.id);
-  if (!x) return;
-  await getRepo().borrarEtapa(x.id);
-  await recargar();
-  toast(`Etapa "${x.nombre}" quitada`, {
-    label: t.deshacer,
-    fn: async () => {
-      await getRepo().guardarEtapa(x);
-      await recargar();
-    },
-  });
-});
+// Deleting: first save what was typed on the page, then confirm and move what it had.
+const conGuardado = (f: (id: string) => void) => async (el: HTMLElement) => {
+  const id = el.dataset.id;
+  if (id && (await guardarPagina(true))) f(id);
+};
+onClick('borrar-cat', conGuardado(pedirBorrarCategoria));
+onClick('borrar-meta', conGuardado(pedirBorrarMeta));
+onClick('borrar-deuda', conGuardado(pedirBorrarDeuda));
+onClick('borrar-etapa', conGuardado(pedirBorrarEtapa));
 
 onClick('tema', (el) => {
   const v = el.dataset.v as 'auto' | 'light' | 'dark';

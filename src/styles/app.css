@@ -1480,3 +1480,43 @@ textarea.text-input {
 #mv-otros:empty {
   display: none;
 }
+
+/* Pie chart of who pays the house (Inicio) */
+.torta-cuerpo {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  margin-top: 12px;
+}
+.torta-cuerpo svg {
+  width: 104px;
+  height: 104px;
+  flex: none;
+}
+.torta-leyenda {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  flex: 1;
+  display: grid;
+  gap: 10px;
+}
+.torta-leyenda li {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  column-gap: 8px;
+  align-items: center;
+}
+.torta-leyenda .punto {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--p);
+  grid-row: span 2;
+  align-self: start;
+  margin-top: 5px;
+}
+.torta-leyenda .num.muted {
+  grid-column: 2 / 4;
+  font-size: 0.875rem;
+}
