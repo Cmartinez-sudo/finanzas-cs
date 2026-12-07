@@ -2,6 +2,8 @@
 
 ## Forma de trabajar: grilling siempre
 
+Usa el skill grill-me (/grill-me) al empezar cualquier tarea.
+
 Antes de escribir o cambiar código en CUALQUIER tarea, entrevístame a fondo hasta que entendamos lo mismo.
 Recorre cada rama de las decisiones de diseño y resuélvelas una por una, en orden de dependencia.
 
