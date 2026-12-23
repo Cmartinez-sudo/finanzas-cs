@@ -1,8 +1,8 @@
 {
-  "bcv": 948.46,
-  "binance": 1090.5,
-  "euro": 1015.21,
-  "fecha": "2026-12-22",
+  "bcv": 948.97,
+  "binance": 1092.0,
+  "euro": 1015.76,
+  "fecha": "2026-12-23",
   "fuente": "BCV vía DolarAPI; BCV euro vía DolarAPI; Binance P2P venta USDT (mediana de los 5 primeros anuncios)",
   "manual": false
 }
